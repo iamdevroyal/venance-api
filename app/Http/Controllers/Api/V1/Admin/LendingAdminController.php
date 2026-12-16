@@ -77,14 +77,18 @@ class LendingAdminController extends Controller
         ));
     }
 
-    public function liquidations(): JsonResponse
+    public function liquidations(Request $request): JsonResponse
     {
-        return response()->json(
-            LiquidationEvent::query()
-                ->with(['loan.user', 'collateralPosition'])
-                ->orderByDesc('id')
-                ->paginate(50),
-        );
+        $query = LiquidationEvent::query()
+            ->with(['loan.user:id,phone', 'collateralPosition'])
+            ->orderByDesc('id');
+
+        $status = trim((string) $request->query('status', ''));
+        if ($status !== '') {
+            $query->where('status', $status);
+        }
+
+        return response()->json($query->paginate(25));
     }
 
     public function approveLiquidation(Request $request, LiquidationEvent $liquidation): JsonResponse

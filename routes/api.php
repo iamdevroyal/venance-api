@@ -137,7 +137,7 @@ Route::prefix('v1')->group(function (): void {
         Route::post('auth/login', [StaffAuthController::class, 'login'])
             ->middleware('throttle:auth-login');
 
-        Route::middleware(['auth:staff', 'staff.role'])->group(function (): void {
+        Route::middleware(['auth:staff', 'staff.role', 'throttle:admin-api'])->group(function (): void {
             Route::get('auth/me', [StaffAuthController::class, 'me']);
             Route::post('auth/logout', [StaffAuthController::class, 'logout']);
             Route::post('auth/mfa/setup', [StaffAuthController::class, 'setupMfa']);
@@ -149,6 +149,8 @@ Route::prefix('v1')->group(function (): void {
             Route::get('kyc/cases', [StaffOperationsController::class, 'kycCases'])
                 ->middleware('staff.role:compliance_officer,risk_officer,admin,super_admin');
             Route::get('risk/alerts', [StaffOperationsController::class, 'riskAlerts'])
+                ->middleware('staff.role:compliance_officer,risk_officer,admin,super_admin');
+            Route::post('risk/alerts/{alert}/resolve', [StaffOperationsController::class, 'resolveRiskAlert'])
                 ->middleware('staff.role:compliance_officer,risk_officer,admin,super_admin');
             Route::get('audit-logs', [StaffOperationsController::class, 'auditLogs'])
                 ->middleware('staff.role:compliance_officer,risk_officer,admin,super_admin');
@@ -205,6 +207,8 @@ Route::prefix('v1')->group(function (): void {
                 ->middleware('staff.role:finance_operator,risk_officer,admin,super_admin');
             Route::patch('store/config', [StoreAdminController::class, 'updateConfig'])
                 ->middleware('staff.role:admin,super_admin');
+            Route::get('store/products', [StoreAdminController::class, 'products'])
+                ->middleware('staff.role:support_agent,finance_operator,risk_officer,admin,super_admin');
             Route::post('store/products', [StoreAdminController::class, 'upsertProduct'])
                 ->middleware('staff.role:admin,super_admin');
             Route::post('store/float/adjust', [StoreAdminController::class, 'adjustFloat'])

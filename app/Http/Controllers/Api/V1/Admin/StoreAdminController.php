@@ -98,14 +98,28 @@ class StoreAdminController extends Controller
         return response()->json($result);
     }
 
-    public function orders(): JsonResponse
+    public function products(): JsonResponse
     {
-        $orders = StoreOrder::query()
-            ->with('product:id,code,name,category')
-            ->orderByDesc('id')
-            ->paginate(50);
+        $products = StoreProduct::query()
+            ->orderBy('category')
+            ->orderBy('name')
+            ->get();
 
-        return response()->json($orders);
+        return response()->json(['products' => $products]);
+    }
+
+    public function orders(Request $request): JsonResponse
+    {
+        $query = StoreOrder::query()
+            ->with('product:id,code,name,category')
+            ->orderByDesc('id');
+
+        $status = trim((string) $request->query('status', ''));
+        if ($status !== '') {
+            $query->where('status', $status);
+        }
+
+        return response()->json($query->paginate(25));
     }
 
     public function requeryOrder(StoreOrder $order): JsonResponse

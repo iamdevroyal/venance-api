@@ -60,5 +60,9 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('webhook-inbound', static function (Request $request): Limit {
             return Limit::perMinute(120)->by($request->ip());
         });
+
+        RateLimiter::for('admin-api', static function (Request $request): Limit {
+            return Limit::perMinute(120)->by((string) ($request->user('staff')?->id ?? $request->ip()));
+        });
     }
 }

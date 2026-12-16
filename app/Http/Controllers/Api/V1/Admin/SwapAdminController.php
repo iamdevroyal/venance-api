@@ -97,13 +97,17 @@ class SwapAdminController extends Controller
         return response()->json($this->liquidity->reconcileInventory());
     }
 
-    public function marketTrades(): JsonResponse
+    public function marketTrades(Request $request): JsonResponse
     {
-        $trades = MarketTrade::query()
-            ->orderByDesc('id')
-            ->paginate(50);
+        $query = MarketTrade::query()->orderByDesc('id');
+        $valid = $request->query('valid');
+        if ($valid === 'true' || $valid === '1') {
+            $query->where('is_valid_for_index', true);
+        } elseif ($valid === 'false' || $valid === '0') {
+            $query->where('is_valid_for_index', false);
+        }
 
-        return response()->json($trades);
+        return response()->json($query->paginate(25));
     }
 
     public function invalidateMarketTrade(Request $request, MarketTrade $trade): JsonResponse

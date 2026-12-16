@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\V1\Admin;
 
+use App\Domains\AdminAudit\Services\AdminAuditService;
 use App\Domains\Disputes\Models\Dispute;
 use App\Domains\Disputes\Services\DisputeService;
 use App\Domains\Escrow\Models\EscrowDeposit;
@@ -25,6 +26,7 @@ class EscrowAdminController extends Controller
         private readonly EscrowReleaseService $releaseService,
         private readonly EscrowRefundService $refundService,
         private readonly DisputeService $disputeService,
+        private readonly AdminAuditService $audit,
     ) {
     }
 
@@ -34,39 +36,51 @@ class EscrowAdminController extends Controller
             ->where('status', 'exception')
             ->with('blockchainTransaction')
             ->orderByDesc('id')
-            ->paginate(50);
+            ->paginate(25);
 
         return response()->json($items);
     }
 
-    public function releases(): JsonResponse
+    public function releases(Request $request): JsonResponse
     {
-        $items = EscrowRelease::query()
+        $query = EscrowRelease::query()
             ->with('order:id,reference,status,buyer_destination_address')
-            ->orderByDesc('id')
-            ->paginate(50);
+            ->orderByDesc('id');
 
-        return response()->json($items);
+        $status = trim((string) $request->query('status', ''));
+        if ($status !== '') {
+            $query->where('status', $status);
+        }
+
+        return response()->json($query->paginate(25));
     }
 
-    public function refunds(): JsonResponse
+    public function refunds(Request $request): JsonResponse
     {
-        $items = EscrowRefund::query()
+        $query = EscrowRefund::query()
             ->with('order:id,reference,status', 'deposit:id,tx_hash,amount_wei,status')
-            ->orderByDesc('id')
-            ->paginate(50);
+            ->orderByDesc('id');
 
-        return response()->json($items);
+        $status = trim((string) $request->query('status', ''));
+        if ($status !== '') {
+            $query->where('status', $status);
+        }
+
+        return response()->json($query->paginate(25));
     }
 
-    public function disputes(): JsonResponse
+    public function disputes(Request $request): JsonResponse
     {
-        $items = Dispute::query()
+        $query = Dispute::query()
             ->with('order:id,reference,status,expected_deposit_wei,fiat_amount_kobo')
-            ->orderByDesc('id')
-            ->paginate(50);
+            ->orderByDesc('id');
 
-        return response()->json($items);
+        $status = trim((string) $request->query('status', ''));
+        if ($status !== '') {
+            $query->where('status', $status);
+        }
+
+        return response()->json($query->paginate(25));
     }
 
     public function reconcile(): JsonResponse
@@ -128,10 +142,23 @@ class EscrowAdminController extends Controller
             return response()->json(['message' => 'Deposit is not in exception status.'], 422);
         }
 
+        $before = ['status' => $deposit->status];
         $deposit->status = $validated['resolution'];
         $deposit->reviewed_by_staff_id = $staff->id;
         $deposit->resolution_notes = $validated['notes'];
         $deposit->save();
+
+        $this->audit->record(
+            actorType: StaffUser::class,
+            actorId: (int) $staff->id,
+            action: 'escrow.exception_resolved',
+            targetType: EscrowDeposit::class,
+            targetId: $deposit->id,
+            reason: $validated['notes'],
+            beforeState: $before,
+            afterState: ['status' => $deposit->status],
+            request: $request,
+        );
 
         return response()->json(['deposit' => $deposit]);
     }

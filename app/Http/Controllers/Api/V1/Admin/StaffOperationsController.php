@@ -53,15 +53,26 @@ class StaffOperationsController extends Controller
     public function users(Request $request): JsonResponse
     {
         $q = trim((string) $request->query('q', ''));
+        $status = trim((string) $request->query('status', ''));
         $query = User::query()
             ->with('profile:user_id,first_name,middle_name,last_name,country_code')
             ->orderByDesc('id');
 
         if ($q !== '') {
-            $query->where(function ($sub) use ($q): void {
-                $sub->where('phone', 'like', "%{$q}%")
-                    ->orWhere('recovery_email', 'like', "%{$q}%");
+            $needle = '%'.mb_strtolower($q).'%';
+            $query->where(function ($sub) use ($needle): void {
+                $sub->whereRaw('LOWER(phone) LIKE ?', [$needle])
+                    ->orWhereRaw('LOWER(COALESCE(recovery_email, \'\')) LIKE ?', [$needle])
+                    ->orWhereHas('profile', function ($p) use ($needle): void {
+                        $p->whereRaw('LOWER(first_name) LIKE ?', [$needle])
+                            ->orWhereRaw('LOWER(COALESCE(middle_name, \'\')) LIKE ?', [$needle])
+                            ->orWhereRaw('LOWER(last_name) LIKE ?', [$needle]);
+                    });
             });
+        }
+
+        if ($status !== '') {
+            $query->where('status', $status);
         }
 
         return response()->json($query->paginate(25));
@@ -91,6 +102,39 @@ class StaffOperationsController extends Controller
         }
 
         return response()->json($query->paginate(50));
+    }
+
+    public function resolveRiskAlert(Request $request, RiskAlert $alert): JsonResponse
+    {
+        $validated = $request->validate([
+            'notes' => ['required', 'string', 'min:5', 'max:500'],
+        ]);
+
+        /** @var StaffUser $staff */
+        $staff = $request->user('staff');
+        $before = ['status' => $alert->status];
+
+        $alert->status = 'resolved';
+        $alert->resolved_by_staff_id = $staff->id;
+        $alert->resolved_at = now();
+        $details = is_array($alert->details) ? $alert->details : [];
+        $details['resolution_notes'] = trim($validated['notes']);
+        $alert->details = $details;
+        $alert->save();
+
+        $this->audit->record(
+            actorType: StaffUser::class,
+            actorId: (int) $staff->id,
+            action: 'risk_alert.resolved',
+            targetType: RiskAlert::class,
+            targetId: $alert->id,
+            reason: $validated['notes'],
+            beforeState: $before,
+            afterState: ['status' => $alert->status],
+            request: $request,
+        );
+
+        return response()->json(['alert' => $alert]);
     }
 
     public function auditLogs(): JsonResponse

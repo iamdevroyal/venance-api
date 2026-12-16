@@ -134,9 +134,47 @@ class AdminQueuesApiTest extends TestCase
             'new_pin' => '246810',
         ])->assertOk();
 
-        $this->postJson('/api/v1/auth/login', [
+        $this->withToken($token)->postJson('/api/v1/auth/login', [
             'phone' => '+2348082223344',
             'pin' => '246810',
         ])->assertOk();
+    }
+
+    public function test_staff_bootstrap_command_creates_admin_with_mfa_and_alert_resolution_works(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+
+        $this->artisan('venance:staff-bootstrap', [
+            'email' => 'cli-admin@venance.ng',
+            '--name' => 'CLI Super Admin',
+            '--role' => 'super_admin',
+            '--password' => 'CliStrongPass!123',
+            '--enable-mfa' => true,
+        ])->assertExitCode(0);
+
+        $staff = StaffUser::query()->where('email', 'cli-admin@venance.ng')->firstOrFail();
+        $this->assertNotNull($staff->totp_enabled_at);
+        $this->assertNotNull($staff->totp_secret);
+
+        $alert = \App\Domains\RiskCompliance\Models\RiskAlert::query()->create([
+            'alert_type' => 'manual_review_check',
+            'severity' => 'medium',
+            'status' => 'open',
+            'details' => ['note' => 'audit check'],
+        ]);
+
+        $token = $staff->createToken('staff-api', ['staff'])->plainTextToken;
+
+        $this->withToken($token)
+            ->getJson('/api/v1/admin/store/products')
+            ->assertOk()
+            ->assertJsonStructure(['products']);
+
+        $this->withToken($token)
+            ->postJson("/api/v1/admin/risk/alerts/{$alert->id}/resolve", [
+                'notes' => 'Reviewed and cleared by risk team',
+            ])
+            ->assertOk()
+            ->assertJsonPath('alert.status', 'resolved');
     }
 }
