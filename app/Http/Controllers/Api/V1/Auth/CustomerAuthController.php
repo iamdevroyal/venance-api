@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\V1\Auth;
 
+use App\Domains\AdminAudit\Models\SystemSetting;
 use App\Domains\IdentityAccess\Enums\AccountStatus;
 use App\Domains\IdentityAccess\Models\PolicyConsent;
 use App\Domains\IdentityAccess\Models\UserProfile;
@@ -33,7 +34,10 @@ class CustomerAuthController extends Controller
             'otp_enabled' => $this->otpService->isEnabled(),
             'otp_provider' => $this->otpService->providerLabel(),
             'pin_length' => 6,
-            'wallet_change_cooldown_hours' => (int) config('venance.wallet.change_cooldown_hours', 4),
+            'wallet_change_cooldown_hours' => SystemSetting::getInt(
+                'wallet_change_cooldown_hours',
+                (int) config('venance.wallet.change_cooldown_hours', 4),
+            ),
         ]);
     }
 
@@ -278,7 +282,10 @@ class CustomerAuthController extends Controller
 
         $this->otpService->verify($phone, 'recovery', $validated['otp_code']);
 
-        $cooldownHours = (int) config('venance.wallet.change_cooldown_hours', 4);
+        $cooldownHours = SystemSetting::getInt(
+            'wallet_change_cooldown_hours',
+            (int) config('venance.wallet.change_cooldown_hours', 4),
+        );
         DB::transaction(function () use ($user, $validated, $cooldownHours): void {
             $user->pin_hash = Hash::make($validated['new_pin']);
             $user->recovery_cooldown_until = now()->addHours($cooldownHours);
@@ -308,6 +315,72 @@ class CustomerAuthController extends Controller
         ]);
     }
 
+    public function updateProfile(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user('customer');
+
+        $validated = $request->validate([
+            'first_name' => ['required', 'string', 'max:80'],
+            'middle_name' => ['nullable', 'string', 'max:80'],
+            'last_name' => ['required', 'string', 'max:80'],
+            'recovery_email' => ['nullable', 'email:rfc', 'max:255', Rule::unique('users', 'recovery_email')->ignore($user->id)],
+            'date_of_birth' => ['nullable', 'date', 'before:today'],
+        ]);
+
+        DB::transaction(function () use ($user, $validated): void {
+            $email = isset($validated['recovery_email']) && trim((string) $validated['recovery_email']) !== ''
+                ? strtolower(trim((string) $validated['recovery_email']))
+                : null;
+
+            $user->recovery_email = $email;
+            $user->save();
+
+            $profile = $user->profile()->firstOrNew(['user_id' => $user->id]);
+            $profile->first_name = trim($validated['first_name']);
+            $profile->middle_name = isset($validated['middle_name']) && trim((string) $validated['middle_name']) !== ''
+                ? trim((string) $validated['middle_name'])
+                : null;
+            $profile->last_name = trim($validated['last_name']);
+            if (array_key_exists('date_of_birth', $validated)) {
+                $profile->date_of_birth = $validated['date_of_birth'] ?: null;
+            }
+            if (! $profile->exists) {
+                $profile->country_code = (string) config('venance.initial_market', 'NG');
+            }
+            $profile->save();
+        });
+
+        return response()->json([
+            'message' => 'Profile details updated.',
+            'user' => $this->formatCustomer($user->fresh('profile')),
+        ]);
+    }
+
+    public function updatePin(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'current_pin' => ['required', 'digits:6'],
+            'new_pin' => ['required', 'digits:6', 'different:current_pin'],
+        ]);
+
+        /** @var User $user */
+        $user = $request->user('customer');
+
+        if (! Hash::check($validated['current_pin'], $user->pin_hash)) {
+            throw ValidationException::withMessages([
+                'current_pin' => ['Current 6-digit PIN is incorrect.'],
+            ]);
+        }
+
+        $user->pin_hash = Hash::make($validated['new_pin']);
+        $user->save();
+
+        return response()->json([
+            'message' => 'Security PIN updated successfully.',
+        ]);
+    }
+
     public function logout(Request $request): JsonResponse
     {
         $user = $request->user('customer');
@@ -332,6 +405,7 @@ class CustomerAuthController extends Controller
                 'first_name' => $user->profile->first_name,
                 'middle_name' => $user->profile->middle_name,
                 'last_name' => $user->profile->last_name,
+                'date_of_birth' => $user->profile->date_of_birth?->format('Y-m-d'),
                 'country_code' => $user->profile->country_code,
             ] : null,
         ];

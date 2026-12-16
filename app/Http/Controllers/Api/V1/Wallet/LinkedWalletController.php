@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\V1\Wallet;
 
+use App\Domains\AdminAudit\Models\SystemSetting;
 use App\Domains\BalanceSync\Models\WalletBalanceSnapshot;
 use App\Domains\BalanceSync\Services\BalanceSyncService;
 use App\Domains\Ledger\ValueObjects\WeiAmount;
@@ -62,7 +63,10 @@ class LinkedWalletController extends Controller
         return response()->json([
             'wallets' => $wallets,
             'poll_interval_seconds' => (int) config('venance.wallet.poll_interval_seconds', 30),
-            'change_cooldown_hours' => (int) config('venance.wallet.change_cooldown_hours', 4),
+            'change_cooldown_hours' => SystemSetting::getInt(
+                'wallet_change_cooldown_hours',
+                (int) config('venance.wallet.change_cooldown_hours', 4),
+            ),
             'relink_cooling_off_until' => $relinkCooldownUntil?->toIso8601String(),
         ]);
     }

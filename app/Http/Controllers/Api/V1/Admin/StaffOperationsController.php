@@ -14,6 +14,7 @@ use App\Domains\Escrow\Models\EscrowRelease;
 use App\Domains\IdentityAccess\Enums\AccountStatus;
 use App\Domains\IdentityAccess\Models\KycCase;
 use App\Domains\IdentityAccess\Models\StaffUser;
+use App\Domains\IdentityAccess\Services\OtpService;
 use App\Domains\RiskCompliance\Models\RiskAlert;
 use App\Http\Controllers\Controller;
 use App\Models\User;
@@ -216,5 +217,134 @@ class StaffOperationsController extends Controller
         });
 
         return response()->json(['kyc_case' => $kycCase->fresh()]);
+    }
+
+    public function settings(OtpService $otpService): JsonResponse
+    {
+        $rows = SystemSetting::query()->orderBy('key')->get()->keyBy('key');
+
+        $extraDefaults = [
+            'otp_enabled' => [
+                'key' => 'otp_enabled',
+                'value' => $otpService->isEnabled() ? 'true' : 'false',
+                'value_type' => 'boolean',
+                'description' => 'Require SMS OTP verification for customer registration, OTP login, and PIN recovery.',
+            ],
+            'wallet_change_cooldown_hours' => [
+                'key' => 'wallet_change_cooldown_hours',
+                'value' => (string) SystemSetting::getInt(
+                    'wallet_change_cooldown_hours',
+                    (int) config('venance.wallet.change_cooldown_hours', 4),
+                ),
+                'value_type' => 'integer',
+                'description' => 'Cooling-off window in hours after wallet disconnect/change or PIN recovery.',
+            ],
+        ];
+
+        $settings = [];
+        foreach ($rows as $row) {
+            $settings[$row->key] = [
+                'key' => $row->key,
+                'value' => (string) $row->value,
+                'value_type' => (string) $row->value_type,
+                'description' => $row->description,
+                'updated_at' => $row->updated_at?->toIso8601String(),
+            ];
+        }
+
+        foreach ($extraDefaults as $key => $fallback) {
+            if (! isset($settings[$key])) {
+                $settings[$key] = $fallback + ['updated_at' => null];
+            }
+        }
+
+        ksort($settings);
+
+        return response()->json([
+            'settings' => array_values($settings),
+            'runtime' => [
+                'app_env' => (string) config('app.env'),
+                'otp_driver' => (string) config('venance.auth.otp_driver', 'log'),
+                'otp_enabled' => $otpService->isEnabled(),
+                'termii_configured' => trim((string) config('venance.auth.termii.api_key', '')) !== '',
+                'bank_resolver_driver' => (string) config('venance.payment.bank_resolver_driver', 'local'),
+                'payment_gateway_driver' => (string) config('venance.payment.gateway_driver', 'sandbox'),
+                'paystack_configured' => trim((string) config('venance.payment.paystack_secret_key', '')) !== '',
+                'verychain_chain_id' => (int) config('verychain.chain_id', 4613),
+                'escrow_shared_address' => (string) config('venance.escrow.shared_address'),
+                'earn_pool_address' => (string) config('venance.lending.earn_pool_address'),
+                'collateral_vault_address' => (string) config('venance.lending.collateral_vault_address'),
+            ],
+        ]);
+    }
+
+    public function updateSettings(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'settings' => ['required', 'array', 'min:1'],
+            'settings.*.key' => ['required', 'string', 'max:128', 'regex:/^[a-z0-9_]+$/'],
+            'settings.*.value' => ['required', 'string', 'max:255'],
+            'settings.*.value_type' => ['sometimes', 'string', Rule::in(['boolean', 'integer', 'string'])],
+            'settings.*.description' => ['sometimes', 'nullable', 'string', 'max:500'],
+            'reason' => ['required', 'string', 'min:5', 'max:255'],
+        ]);
+
+        /** @var StaffUser $staff */
+        $staff = $request->user('staff');
+
+        $updated = DB::transaction(function () use ($validated, $staff, $request): array {
+            $before = [];
+            $after = [];
+
+            foreach ($validated['settings'] as $item) {
+                $key = $item['key'];
+                $existing = SystemSetting::query()->where('key', $key)->first();
+                $type = $item['value_type'] ?? ($existing?->value_type ?? 'string');
+                $rawValue = trim($item['value']);
+
+                if ($type === 'boolean') {
+                    $rawValue = filter_var($rawValue, FILTER_VALIDATE_BOOL) ? 'true' : 'false';
+                } elseif ($type === 'integer') {
+                    if (! preg_match('/^-?\d+$/', $rawValue)) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            "settings.{$key}" => ["Setting {$key} must be an integer."],
+                        ]);
+                    }
+                    $rawValue = (string) ((int) $rawValue);
+                }
+
+                $before[$key] = $existing?->value;
+                $after[$key] = $rawValue;
+
+                SystemSetting::query()->updateOrCreate(
+                    ['key' => $key],
+                    [
+                        'value' => $rawValue,
+                        'value_type' => $type,
+                        'description' => $item['description'] ?? $existing?->description,
+                        'updated_by_staff_id' => $staff->id,
+                    ],
+                );
+            }
+
+            $this->audit->record(
+                actorType: StaffUser::class,
+                actorId: (int) $staff->id,
+                action: 'system.settings_updated',
+                targetType: SystemSetting::class,
+                targetId: implode(',', array_keys($after)),
+                reason: $validated['reason'],
+                beforeState: $before,
+                afterState: $after,
+                request: $request,
+            );
+
+            return $after;
+        });
+
+        return response()->json([
+            'message' => 'System settings updated.',
+            'updated' => $updated,
+        ]);
     }
 }

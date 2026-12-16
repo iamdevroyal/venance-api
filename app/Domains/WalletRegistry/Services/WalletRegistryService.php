@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\WalletRegistry\Services;
 
+use App\Domains\AdminAudit\Models\SystemSetting;
 use App\Domains\AdminAudit\Services\AdminAuditService;
 use App\Domains\WalletRegistry\Models\BlockchainNetwork;
 use App\Domains\WalletRegistry\Models\UserWalletAddress;
@@ -73,7 +74,10 @@ class WalletRegistryService
                 ->lockForUpdate()
                 ->get();
 
-            $cooldownHours = (int) config('venance.wallet.change_cooldown_hours', 4);
+            $cooldownHours = SystemSetting::getInt(
+                'wallet_change_cooldown_hours',
+                (int) config('venance.wallet.change_cooldown_hours', 4),
+            );
             $latestDeactivated = UserWalletAddress::query()
                 ->where('user_id', $user->id)
                 ->where('is_active', false)
@@ -148,7 +152,10 @@ class WalletRegistryService
         }
 
         DB::transaction(function () use ($user, $wallet, $request): void {
-            $cooldownHours = (int) config('venance.wallet.change_cooldown_hours', 4);
+            $cooldownHours = SystemSetting::getInt(
+                'wallet_change_cooldown_hours',
+                (int) config('venance.wallet.change_cooldown_hours', 4),
+            );
             $before = ['address' => $wallet->address];
 
             $wallet->is_active = false;

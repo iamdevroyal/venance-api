@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\IdentityAccess\Services;
 
+use App\Domains\AdminAudit\Models\SystemSetting;
 use App\Domains\IdentityAccess\Contracts\SmsTransportInterface;
 use App\Domains\IdentityAccess\Models\OtpChallenge;
 use Illuminate\Support\Facades\Hash;
@@ -28,12 +29,22 @@ class OtpService
                 return false;
             }
 
+            $dbOverride = SystemSetting::findValue('otp_enabled');
+            if ($dbOverride !== null && ! filter_var($dbOverride, FILTER_VALIDATE_BOOL)) {
+                return false;
+            }
+
             return trim((string) config('venance.auth.termii.api_key', '')) !== '';
         }
 
         $explicit = config('venance.auth.otp_enabled');
         if ($explicit !== null) {
             return (bool) $explicit;
+        }
+
+        $dbOverride = SystemSetting::findValue('otp_enabled');
+        if ($dbOverride !== null) {
+            return filter_var($dbOverride, FILTER_VALIDATE_BOOL);
         }
 
         return app()->runningUnitTests();

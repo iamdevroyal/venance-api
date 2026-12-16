@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Domains\IdentityAccess\Enums\AccountStatus;
 use App\Domains\IdentityAccess\Enums\StaffRole;
 use App\Domains\IdentityAccess\Models\StaffUser;
+use App\Domains\IdentityAccess\Models\UserProfile;
+use App\Models\User;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 class AdminQueuesApiTest extends TestCase
@@ -60,9 +64,79 @@ class AdminQueuesApiTest extends TestCase
         // Reset cached Sanctum guard between different staff tokens in the same test process
         $this->app['auth']->forgetGuards();
 
-        // Support agent cannot access audit logs or escrow release queue
+        // Support agent cannot access audit logs, settings updates, or escrow release queue
         $this->withToken($supportToken)->getJson('/api/v1/admin/audit-logs')->assertForbidden();
         $this->withToken($supportToken)->getJson('/api/v1/admin/escrow/releases')->assertForbidden();
+        $this->withToken($supportToken)->patchJson('/api/v1/admin/settings', [
+            'settings' => [['key' => 'otp_enabled', 'value' => 'true']],
+            'reason' => 'Unauthorized check',
+        ])->assertForbidden();
         $this->withToken($supportToken)->getJson('/api/v1/admin/users')->assertOk();
+
+        // Super admin can read and update system settings with audit logging
+        $this->app['auth']->forgetGuards();
+        $this->withToken($superToken)->getJson('/api/v1/admin/settings')
+            ->assertOk()
+            ->assertJsonStructure(['settings', 'runtime']);
+
+        $this->withToken($superToken)->patchJson('/api/v1/admin/settings', [
+            'settings' => [
+                ['key' => 'wallet_change_cooldown_hours', 'value' => '6', 'value_type' => 'integer'],
+                ['key' => 'otp_enabled', 'value' => 'false', 'value_type' => 'boolean'],
+            ],
+            'reason' => 'Adjust security cooldown via admin settings test',
+        ])->assertOk()
+            ->assertJsonPath('updated.wallet_change_cooldown_hours', '6')
+            ->assertJsonPath('updated.otp_enabled', 'false');
+
+        $this->getJson('/api/v1/auth/config')
+            ->assertOk()
+            ->assertJsonPath('wallet_change_cooldown_hours', 6);
+    }
+
+    public function test_customer_can_update_profile_details_and_security_pin(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+
+        $user = User::query()->create([
+            'phone' => '+2348082223344',
+            'pin_hash' => Hash::make('123456'),
+            'status' => AccountStatus::Active,
+            'kyc_tier' => 0,
+        ]);
+        UserProfile::query()->create([
+            'user_id' => $user->id,
+            'first_name' => 'Ade',
+            'last_name' => 'Ola',
+            'country_code' => 'NG',
+        ]);
+
+        $token = $user->createToken('customer-api', ['customer'])->plainTextToken;
+
+        $this->withToken($token)->patchJson('/api/v1/me', [
+            'first_name' => 'Adebayo',
+            'middle_name' => 'Kemi',
+            'last_name' => 'Olawale',
+            'recovery_email' => 'adebayo@venance.ng',
+            'date_of_birth' => '1993-04-12',
+        ])->assertOk()
+            ->assertJsonPath('user.recovery_email', 'adebayo@venance.ng')
+            ->assertJsonPath('user.profile.first_name', 'Adebayo')
+            ->assertJsonPath('user.profile.date_of_birth', '1993-04-12');
+
+        $this->withToken($token)->postJson('/api/v1/me/pin', [
+            'current_pin' => '999999',
+            'new_pin' => '246810',
+        ])->assertUnprocessable();
+
+        $this->withToken($token)->postJson('/api/v1/me/pin', [
+            'current_pin' => '123456',
+            'new_pin' => '246810',
+        ])->assertOk();
+
+        $this->postJson('/api/v1/auth/login', [
+            'phone' => '+2348082223344',
+            'pin' => '246810',
+        ])->assertOk();
     }
 }

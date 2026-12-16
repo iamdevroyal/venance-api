@@ -55,6 +55,8 @@ Route::prefix('v1')->group(function (): void {
     // Authenticated customer routes
     Route::middleware(['auth:customer'])->group(function (): void {
         Route::get('me', [CustomerAuthController::class, 'me']);
+        Route::patch('me', [CustomerAuthController::class, 'updateProfile']);
+        Route::post('me/pin', [CustomerAuthController::class, 'updatePin']);
         Route::post('auth/logout', [CustomerAuthController::class, 'logout']);
         Route::get('kyc', [KycController::class, 'index']);
         Route::post('kyc', [KycController::class, 'store']);
@@ -156,6 +158,10 @@ Route::prefix('v1')->group(function (): void {
 
             Route::post('system/emergency-pause', [StaffOperationsController::class, 'setEmergencyPause'])
                 ->middleware('staff.role:risk_officer,admin,super_admin');
+            Route::get('settings', [StaffOperationsController::class, 'settings'])
+                ->middleware('staff.role:finance_operator,risk_officer,compliance_officer,admin,super_admin');
+            Route::patch('settings', [StaffOperationsController::class, 'updateSettings'])
+                ->middleware('staff.role:admin,super_admin');
 
             Route::get('escrow/exceptions', [EscrowAdminController::class, 'exceptions'])
                 ->middleware('staff.role:finance_operator,dispute_officer,compliance_officer,admin,super_admin');
