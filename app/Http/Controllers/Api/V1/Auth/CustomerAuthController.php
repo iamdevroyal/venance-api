@@ -27,8 +27,24 @@ class CustomerAuthController extends Controller
     ) {
     }
 
+    public function config(): JsonResponse
+    {
+        return response()->json([
+            'otp_enabled' => $this->otpService->isEnabled(),
+            'otp_provider' => $this->otpService->providerLabel(),
+            'pin_length' => 6,
+            'wallet_change_cooldown_hours' => (int) config('venance.wallet.change_cooldown_hours', 4),
+        ]);
+    }
+
     public function requestOtp(Request $request): JsonResponse
     {
+        if (! $this->otpService->isEnabled()) {
+            return response()->json([
+                'message' => 'SMS verification is currently disabled; you can sign in or create an account with your phone number and PIN.',
+            ], Response::HTTP_SERVICE_UNAVAILABLE);
+        }
+
         $validated = $request->validate([
             'phone' => ['required', 'string', 'max:24'],
             'purpose' => ['required', 'string', Rule::in(['register', 'login', 'recovery'])],
@@ -44,9 +60,11 @@ class CustomerAuthController extends Controller
 
     public function register(Request $request): JsonResponse
     {
+        $otpEnabled = $this->otpService->isEnabled();
+
         $validated = $request->validate([
             'phone' => ['required', 'string', 'max:24'],
-            'otp_code' => ['required', 'digits:6'],
+            'otp_code' => $otpEnabled ? ['required', 'digits:6'] : ['nullable', 'digits:6'],
             'pin' => ['required', 'digits:6'],
             'first_name' => ['required', 'string', 'max:80'],
             'middle_name' => ['nullable', 'string', 'max:80'],
@@ -66,10 +84,12 @@ class CustomerAuthController extends Controller
             ]);
         }
 
-        $this->otpService->verify($phone, 'register', $validated['otp_code']);
+        if ($otpEnabled) {
+            $this->otpService->verify($phone, 'register', (string) $validated['otp_code']);
+        }
 
         /** @var User $user */
-        $user = DB::transaction(function () use ($validated, $phone, $request): User {
+        $user = DB::transaction(function () use ($validated, $phone, $request, $otpEnabled): User {
             $now = now();
 
             $created = User::query()->create([
@@ -78,7 +98,7 @@ class CustomerAuthController extends Controller
                 'pin_hash' => Hash::make($validated['pin']),
                 'status' => AccountStatus::Active,
                 'kyc_tier' => 0,
-                'phone_verified_at' => $now,
+                'phone_verified_at' => $otpEnabled ? $now : null,
             ]);
 
             UserProfile::query()->create([
@@ -132,9 +152,10 @@ class CustomerAuthController extends Controller
 
         if (RateLimiter::tooManyAttempts($lockKey, $maxAttempts)) {
             $seconds = RateLimiter::availableIn($lockKey);
+            $hint = $this->otpService->isEnabled() ? ' or use OTP recovery' : '';
 
             return response()->json([
-                'message' => "Too many failed PIN attempts. Try again in {$seconds} seconds or use OTP recovery.",
+                'message' => "Too many failed PIN attempts. Try again in {$seconds} seconds{$hint}.",
                 'retry_after_seconds' => $seconds,
             ], Response::HTTP_TOO_MANY_REQUESTS);
         }
@@ -178,6 +199,12 @@ class CustomerAuthController extends Controller
 
     public function loginWithOtp(Request $request): JsonResponse
     {
+        if (! $this->otpService->isEnabled()) {
+            return response()->json([
+                'message' => 'OTP login is currently unavailable. Please sign in with your phone number and 6-digit PIN.',
+            ], Response::HTTP_SERVICE_UNAVAILABLE);
+        }
+
         $validated = $request->validate([
             'phone' => ['required', 'string', 'max:24'],
             'otp_code' => ['required', 'digits:6'],
@@ -225,6 +252,12 @@ class CustomerAuthController extends Controller
 
     public function recoverPin(Request $request): JsonResponse
     {
+        if (! $this->otpService->isEnabled()) {
+            return response()->json([
+                'message' => 'Self-service SMS PIN reset is currently unavailable while SMS verification is offline.',
+            ], Response::HTTP_SERVICE_UNAVAILABLE);
+        }
+
         $validated = $request->validate([
             'phone' => ['required', 'string', 'max:24'],
             'otp_code' => ['required', 'digits:6'],
@@ -245,7 +278,7 @@ class CustomerAuthController extends Controller
 
         $this->otpService->verify($phone, 'recovery', $validated['otp_code']);
 
-        $cooldownHours = (int) config('venance.wallet.change_cooldown_hours', 24);
+        $cooldownHours = (int) config('venance.wallet.change_cooldown_hours', 4);
         DB::transaction(function () use ($user, $validated, $cooldownHours): void {
             $user->pin_hash = Hash::make($validated['new_pin']);
             $user->recovery_cooldown_until = now()->addHours($cooldownHours);

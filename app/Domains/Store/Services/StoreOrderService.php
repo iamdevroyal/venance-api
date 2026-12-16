@@ -1126,7 +1126,7 @@ class StoreOrderService
 
         $settings = $this->config->current();
         if (! (bool) $settings['enabled']) {
-            throw new HttpException(503, 'VERY Store is currently disabled until a live VAS aggregator rail is approved.');
+            throw new HttpException(503, 'VERY Store checkout is launching soon. You can browse available products in the meantime.');
         }
 
         if ((int) $user->kyc_tier < (int) $settings['min_kyc_tier']) {

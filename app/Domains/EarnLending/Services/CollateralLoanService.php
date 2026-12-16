@@ -1056,7 +1056,7 @@ class CollateralLoanService
 
         $settings = $this->config->current();
         if (! (bool) $settings['loans_enabled']) {
-            throw new HttpException(503, 'Collateralized VERY borrowing is currently disabled pending legal, underwriting, and liquidation gates.');
+            throw new HttpException(503, 'Collateralized VERY borrowing is coming soon once final regulatory and security reviews are complete.');
         }
 
         if ((int) $user->kyc_tier < (int) $settings['min_kyc_tier']) {

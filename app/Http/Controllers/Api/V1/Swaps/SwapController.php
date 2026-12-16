@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\V1\Swaps;
 
+use App\Domains\Swaps\Models\LiquiditySource;
 use App\Domains\Swaps\Models\SwapExecution;
 use App\Domains\Swaps\Models\SwapQuote;
+use App\Domains\Swaps\Services\SwapConfigService;
 use App\Domains\Swaps\Services\SwapService;
 use App\Http\Controllers\Controller;
 use App\Models\User;
@@ -16,7 +18,24 @@ class SwapController extends Controller
 {
     public function __construct(
         private readonly SwapService $swaps,
+        private readonly SwapConfigService $config,
     ) {
+    }
+
+    public function info(): JsonResponse
+    {
+        $sources = LiquiditySource::query()
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->get(['asset_code', 'name', 'indicative_rate_kobo_per_very', 'is_active']);
+
+        $indicativeRate = $sources->firstWhere('indicative_rate_kobo_per_very', '>', 0)?->indicative_rate_kobo_per_very;
+
+        return response()->json([
+            'config' => $this->config->current(),
+            'indicative_rate_kobo_per_very' => $indicativeRate !== null ? (int) $indicativeRate : null,
+            'sources' => $sources,
+        ]);
     }
 
     public function requestQuote(Request $request): JsonResponse

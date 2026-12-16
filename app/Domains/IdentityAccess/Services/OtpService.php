@@ -18,6 +18,36 @@ class OtpService
     ) {
     }
 
+    public function isEnabled(): bool
+    {
+        $driver = strtolower((string) config('venance.auth.otp_driver', 'log'));
+
+        if ($driver === 'termii') {
+            $explicit = config('venance.auth.otp_enabled');
+            if ($explicit === false) {
+                return false;
+            }
+
+            return trim((string) config('venance.auth.termii.api_key', '')) !== '';
+        }
+
+        $explicit = config('venance.auth.otp_enabled');
+        if ($explicit !== null) {
+            return (bool) $explicit;
+        }
+
+        return app()->runningUnitTests();
+    }
+
+    public function providerLabel(): string
+    {
+        if (! $this->isEnabled()) {
+            return 'none';
+        }
+
+        return strtolower((string) config('venance.auth.otp_driver', 'log'));
+    }
+
     public function issue(string $phone, string $purpose): string
     {
         $normalizedPhone = $this->normalizeNigerianPhone($phone);

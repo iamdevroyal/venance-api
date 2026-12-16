@@ -40,9 +40,30 @@ class LinkedWalletController extends Controller
             })
             ->values();
 
+        $deactivatedCooldown = UserWalletAddress::query()
+            ->where('user_id', $user->id)
+            ->where('is_active', false)
+            ->whereNotNull('cooling_off_until')
+            ->where('cooling_off_until', '>', now())
+            ->orderByDesc('cooling_off_until')
+            ->value('cooling_off_until');
+
+        $candidates = array_filter([
+            $user->recovery_cooldown_until?->isFuture() ? $user->recovery_cooldown_until : null,
+            $deactivatedCooldown instanceof \Carbon\CarbonInterface ? $deactivatedCooldown : ($deactivatedCooldown ? \Illuminate\Support\Carbon::parse((string) $deactivatedCooldown) : null),
+        ]);
+        $relinkCooldownUntil = null;
+        foreach ($candidates as $candidate) {
+            if ($relinkCooldownUntil === null || $candidate->gt($relinkCooldownUntil)) {
+                $relinkCooldownUntil = $candidate;
+            }
+        }
+
         return response()->json([
             'wallets' => $wallets,
             'poll_interval_seconds' => (int) config('venance.wallet.poll_interval_seconds', 30),
+            'change_cooldown_hours' => (int) config('venance.wallet.change_cooldown_hours', 4),
+            'relink_cooling_off_until' => $relinkCooldownUntil?->toIso8601String(),
         ]);
     }
 

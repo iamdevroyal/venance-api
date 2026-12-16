@@ -397,7 +397,7 @@ class SwapService
 
         $settings = $this->config->current();
         if (! (bool) $settings['enabled']) {
-            throw new HttpException(503, 'Instant swaps are currently disabled until a live liquidity and settlement rail is approved.');
+            throw new HttpException(503, 'Instant swaps are temporarily unavailable. Please use the P2P Marketplace to buy or sell VERY.');
         }
 
         if ((int) $user->kyc_tier < (int) $settings['min_kyc_tier']) {

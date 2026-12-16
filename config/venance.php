@@ -4,6 +4,9 @@ return [
     'initial_market' => env('VENANCE_INITIAL_MARKET', 'NG'),
 
     'auth' => [
+        'otp_enabled' => env('VENANCE_OTP_ENABLED') !== null
+            ? filter_var(env('VENANCE_OTP_ENABLED'), FILTER_VALIDATE_BOOL)
+            : null,
         'otp_ttl_minutes' => (int) env('VENANCE_OTP_TTL_MINUTES', 10),
         'otp_driver' => env('VENANCE_OTP_DRIVER', 'log'),
         'pin_max_attempts' => (int) env('VENANCE_PIN_MAX_ATTEMPTS', 5),
@@ -18,7 +21,7 @@ return [
 
     'wallet' => [
         'max_active_per_user' => (int) env('VENANCE_WALLET_MAX_ACTIVE_PER_USER', 1),
-        'change_cooldown_hours' => (int) env('VENANCE_WALLET_CHANGE_COOLDOWN_HOURS', 24),
+        'change_cooldown_hours' => (int) env('VENANCE_WALLET_CHANGE_COOLDOWN_HOURS', 4),
         'poll_interval_seconds' => (int) env('VENANCE_WALLET_POLL_INTERVAL_SECONDS', 30),
         'balance_cache_ttl_seconds' => (int) env('VENANCE_WALLET_BALANCE_CACHE_TTL_SECONDS', 15),
     ],

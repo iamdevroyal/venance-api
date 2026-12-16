@@ -29,6 +29,7 @@ Route::prefix('v1')->group(function (): void {
     Route::get('market/indicators', [MarketIndicatorsController::class, 'show']);
     Route::get('market/history', [MarketIndicatorsController::class, 'history']);
     Route::get('p2p/ads', [AdvertisementController::class, 'index']);
+    Route::get('swaps/info', [SwapController::class, 'info']);
     Route::get('store/products', [StoreController::class, 'catalogue']);
     Route::get('earn/pools', [EarnLendingController::class, 'pools']);
     Route::post('webhooks/store/{provider}', [StoreController::class, 'webhook'])
@@ -38,6 +39,7 @@ Route::prefix('v1')->group(function (): void {
 
     // Public customer auth routes (rate-limited)
     Route::prefix('auth')->group(function (): void {
+        Route::get('config', [CustomerAuthController::class, 'config']);
         Route::post('otp/request', [CustomerAuthController::class, 'requestOtp'])
             ->middleware('throttle:otp');
         Route::post('register', [CustomerAuthController::class, 'register'])
@@ -65,12 +67,15 @@ Route::prefix('v1')->group(function (): void {
                 ->middleware('throttle:wallet-refresh');
             Route::delete('wallets/{wallet}', [LinkedWalletController::class, 'destroy']);
 
+            Route::get('payout-accounts/banks', [PayoutAccountController::class, 'banks']);
             Route::get('payout-accounts', [PayoutAccountController::class, 'index']);
             Route::post('payout-accounts', [PayoutAccountController::class, 'store']);
 
+            Route::get('p2p/my-ads', [AdvertisementController::class, 'mine']);
             Route::post('p2p/ads', [AdvertisementController::class, 'store']);
             Route::patch('p2p/ads/{ad}/status', [AdvertisementController::class, 'updateStatus']);
 
+            Route::get('p2p/orders', [OrderController::class, 'index']);
             Route::post('p2p/orders', [OrderController::class, 'store'])
                 ->middleware('throttle:financial-write');
             Route::get('p2p/orders/{order}', [OrderController::class, 'show']);

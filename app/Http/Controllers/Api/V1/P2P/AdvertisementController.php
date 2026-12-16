@@ -34,6 +34,19 @@ class AdvertisementController extends Controller
         return response()->json($query->orderBy('price_kobo_per_very')->paginate(25));
     }
 
+    public function mine(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user('customer');
+
+        $ads = P2PAdvertisement::query()
+            ->where('user_id', $user->id)
+            ->orderByDesc('id')
+            ->get();
+
+        return response()->json(['advertisements' => $ads]);
+    }
+
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([

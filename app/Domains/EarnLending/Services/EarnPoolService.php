@@ -356,7 +356,7 @@ class EarnPoolService
 
         $settings = $this->config->current();
         if (! (bool) $settings['earn_enabled']) {
-            throw new HttpException(503, 'VERY Earn pools are currently disabled pending legal and custody launch approval.');
+            throw new HttpException(503, 'VERY Earn pools are coming soon once final regulatory reviews are complete.');
         }
 
         if ((int) $user->kyc_tier < (int) $settings['min_kyc_tier']) {

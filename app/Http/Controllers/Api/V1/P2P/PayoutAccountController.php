@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\V1\P2P;
 
+use App\Domains\PaymentVerification\Contracts\BankAccountResolverInterface;
 use App\Domains\PaymentVerification\Models\UserPayoutAccount;
 use App\Domains\PaymentVerification\Services\PayoutAccountService;
 use App\Http\Controllers\Controller;
@@ -17,6 +18,11 @@ class PayoutAccountController extends Controller
     public function __construct(
         private readonly PayoutAccountService $service,
     ) {
+    }
+
+    public function banks(BankAccountResolverInterface $resolver): JsonResponse
+    {
+        return response()->json($resolver->listNigerianBanks());
     }
 
     public function index(Request $request): JsonResponse
