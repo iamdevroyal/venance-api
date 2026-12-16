@@ -1,0 +1,58 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Controllers\Api\V1\P2P;
+
+use App\Domains\PaymentVerification\Models\UserPayoutAccount;
+use App\Domains\PaymentVerification\Services\PayoutAccountService;
+use App\Http\Controllers\Controller;
+use App\Models\User;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+class PayoutAccountController extends Controller
+{
+    public function __construct(
+        private readonly PayoutAccountService $service,
+    ) {
+    }
+
+    public function index(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user('customer');
+
+        $accounts = UserPayoutAccount::query()
+            ->where('user_id', $user->id)
+            ->where('is_active', true)
+            ->get();
+
+        return response()->json(['payout_accounts' => $accounts]);
+    }
+
+    public function store(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'bank_code' => ['required', 'string', 'max:16'],
+            'bank_name' => ['required', 'string', 'max:100'],
+            'account_number' => ['required', 'digits:10'],
+            'account_name' => ['nullable', 'string', 'max:160'],
+        ]);
+
+        /** @var User $user */
+        $user = $request->user('customer');
+
+        $account = $this->service->register(
+            user: $user,
+            bankCode: $validated['bank_code'],
+            bankName: $validated['bank_name'],
+            accountNumber: $validated['account_number'],
+            declaredAccountName: $validated['account_name'] ?? null,
+            request: $request,
+        );
+
+        return response()->json(['payout_account' => $account], Response::HTTP_CREATED);
+    }
+}

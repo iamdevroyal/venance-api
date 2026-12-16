@@ -1,0 +1,96 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Domains\IdentityAccess\Services;
+
+use App\Domains\IdentityAccess\Contracts\SmsTransportInterface;
+use App\Domains\IdentityAccess\Models\OtpChallenge;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\ValidationException;
+
+class OtpService
+{
+    public const int MAX_ATTEMPTS = 5;
+
+    public function __construct(
+        private readonly SmsTransportInterface $sms,
+    ) {
+    }
+
+    public function issue(string $phone, string $purpose): string
+    {
+        $normalizedPhone = $this->normalizeNigerianPhone($phone);
+        $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+        $ttl = (int) config('venance.auth.otp_ttl_minutes', 10);
+
+        OtpChallenge::query()->create([
+            'phone' => $normalizedPhone,
+            'purpose' => $purpose,
+            'code_hash' => Hash::make($code),
+            'attempts' => 0,
+            'expires_at' => now()->addMinutes($ttl),
+        ]);
+
+        $this->sms->send(
+            $normalizedPhone,
+            "Your Venance {$purpose} verification code is {$code}. Valid for {$ttl} minutes. Never share this code.",
+        );
+
+        return $code;
+    }
+
+    public function verify(string $phone, string $purpose, string $code): void
+    {
+        $normalizedPhone = $this->normalizeNigerianPhone($phone);
+
+        $challenge = OtpChallenge::query()
+            ->where('phone', $normalizedPhone)
+            ->where('purpose', $purpose)
+            ->whereNull('consumed_at')
+            ->latest('id')
+            ->first();
+
+        if ($challenge === null || $challenge->expires_at->isPast()) {
+            throw ValidationException::withMessages([
+                'otp_code' => ['OTP challenge is missing or expired. Request a new code.'],
+            ]);
+        }
+
+        if ($challenge->attempts >= self::MAX_ATTEMPTS) {
+            throw ValidationException::withMessages([
+                'otp_code' => ['Maximum OTP verification attempts exceeded. Request a new code.'],
+            ]);
+        }
+
+        $challenge->attempts++;
+        $challenge->save();
+
+        if (! Hash::check(trim($code), $challenge->code_hash)) {
+            throw ValidationException::withMessages([
+                'otp_code' => ['Invalid OTP code.'],
+            ]);
+        }
+
+        $challenge->consumed_at = now();
+        $challenge->save();
+    }
+
+    public function normalizeNigerianPhone(string $raw): string
+    {
+        $clean = preg_replace('/[\s\-()]/', '', trim($raw)) ?? '';
+        if (preg_match('/^0([789][01]\d{8})$/', $clean, $m)) {
+            return '+234'.$m[1];
+        }
+        if (preg_match('/^234([789][01]\d{8})$/', $clean, $m)) {
+            return '+234'.$m[1];
+        }
+        if (preg_match('/^\+234([789][01]\d{8})$/', $clean)) {
+            return $clean;
+        }
+
+        throw ValidationException::withMessages([
+            'phone' => ['Provide a valid Nigerian mobile phone number (e.g. +2348012345678 or 08012345678).'],
+        ]);
+    }
+}
