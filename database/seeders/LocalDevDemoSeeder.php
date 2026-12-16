@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Database\Seeders;
 
 use App\Domains\IdentityAccess\Enums\AccountStatus;
+use App\Domains\IdentityAccess\Enums\StaffRole;
 use App\Domains\IdentityAccess\Models\PolicyConsent;
+use App\Domains\IdentityAccess\Models\StaffUser;
 use App\Domains\IdentityAccess\Models\UserProfile;
 use App\Domains\MarketData\Models\MarketTrade;
 use App\Domains\P2PMarketplace\Enums\AdSide;
@@ -30,6 +32,16 @@ class LocalDevDemoSeeder extends Seeder
 
         $network = BlockchainNetwork::query()->where('chain_id', 4613)->firstOrFail();
         $method = PaymentMethod::query()->where('code', 'ngn_bank_transfer')->firstOrFail();
+
+        StaffUser::query()->updateOrCreate(
+            ['email' => 'admin@venance.ng'],
+            [
+                'name' => 'Venance Operations Admin',
+                'password' => 'AdminPass!123',
+                'role' => StaffRole::SuperAdmin,
+                'is_active' => true,
+            ],
+        );
 
         $customer = $this->upsertCustomer(
             phone: '+2348011112222',

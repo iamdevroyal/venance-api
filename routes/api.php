@@ -136,10 +136,18 @@ Route::prefix('v1')->group(function (): void {
             ->middleware('throttle:auth-login');
 
         Route::middleware(['auth:staff', 'staff.role'])->group(function (): void {
+            Route::get('auth/me', [StaffAuthController::class, 'me']);
             Route::post('auth/logout', [StaffAuthController::class, 'logout']);
             Route::post('auth/mfa/setup', [StaffAuthController::class, 'setupMfa']);
             Route::post('auth/mfa/confirm', [StaffAuthController::class, 'confirmMfa']);
 
+            Route::get('overview', [StaffOperationsController::class, 'overview']);
+            Route::get('users', [StaffOperationsController::class, 'users'])
+                ->middleware('staff.role:support_agent,compliance_officer,risk_officer,admin,super_admin');
+            Route::get('kyc/cases', [StaffOperationsController::class, 'kycCases'])
+                ->middleware('staff.role:compliance_officer,risk_officer,admin,super_admin');
+            Route::get('risk/alerts', [StaffOperationsController::class, 'riskAlerts'])
+                ->middleware('staff.role:compliance_officer,risk_officer,admin,super_admin');
             Route::get('audit-logs', [StaffOperationsController::class, 'auditLogs'])
                 ->middleware('staff.role:compliance_officer,risk_officer,admin,super_admin');
 
@@ -151,6 +159,12 @@ Route::prefix('v1')->group(function (): void {
 
             Route::get('escrow/exceptions', [EscrowAdminController::class, 'exceptions'])
                 ->middleware('staff.role:finance_operator,dispute_officer,compliance_officer,admin,super_admin');
+            Route::get('escrow/releases', [EscrowAdminController::class, 'releases'])
+                ->middleware('staff.role:finance_operator,dispute_officer,risk_officer,admin,super_admin');
+            Route::get('escrow/refunds', [EscrowAdminController::class, 'refunds'])
+                ->middleware('staff.role:finance_operator,dispute_officer,risk_officer,admin,super_admin');
+            Route::get('disputes', [EscrowAdminController::class, 'disputes'])
+                ->middleware('staff.role:dispute_officer,support_agent,compliance_officer,admin,super_admin');
             Route::post('escrow/reconcile', [EscrowAdminController::class, 'reconcile'])
                 ->middleware('staff.role:finance_operator,risk_officer,admin,super_admin');
             Route::post('escrow/releases/{release}/approve', [EscrowAdminController::class, 'approveRelease'])
@@ -176,6 +190,8 @@ Route::prefix('v1')->group(function (): void {
                 ->middleware('staff.role:finance_operator,admin,super_admin');
             Route::post('swaps/reconcile', [SwapAdminController::class, 'reconcile'])
                 ->middleware('staff.role:finance_operator,admin,super_admin');
+            Route::get('market/trades', [SwapAdminController::class, 'marketTrades'])
+                ->middleware('staff.role:risk_officer,compliance_officer,admin,super_admin');
             Route::post('market/trades/{trade}/invalidate', [SwapAdminController::class, 'invalidateMarketTrade'])
                 ->middleware('staff.role:risk_officer,compliance_officer,admin,super_admin');
 
@@ -187,6 +203,8 @@ Route::prefix('v1')->group(function (): void {
                 ->middleware('staff.role:admin,super_admin');
             Route::post('store/float/adjust', [StoreAdminController::class, 'adjustFloat'])
                 ->middleware('staff.role:finance_operator,admin,super_admin');
+            Route::get('store/orders', [StoreAdminController::class, 'orders'])
+                ->middleware('staff.role:support_agent,finance_operator,dispute_officer,admin,super_admin');
             Route::post('store/orders/{order}/requery', [StoreAdminController::class, 'requeryOrder'])
                 ->middleware('staff.role:support_agent,finance_operator,admin,super_admin');
             Route::post('store/orders/{order}/refund', [StoreAdminController::class, 'refundOrder'])

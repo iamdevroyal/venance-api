@@ -39,6 +39,36 @@ class EscrowAdminController extends Controller
         return response()->json($items);
     }
 
+    public function releases(): JsonResponse
+    {
+        $items = EscrowRelease::query()
+            ->with('order:id,reference,status,buyer_destination_address')
+            ->orderByDesc('id')
+            ->paginate(50);
+
+        return response()->json($items);
+    }
+
+    public function refunds(): JsonResponse
+    {
+        $items = EscrowRefund::query()
+            ->with('order:id,reference,status', 'deposit:id,tx_hash,amount_wei,status')
+            ->orderByDesc('id')
+            ->paginate(50);
+
+        return response()->json($items);
+    }
+
+    public function disputes(): JsonResponse
+    {
+        $items = Dispute::query()
+            ->with('order:id,reference,status,expected_deposit_wei,fiat_amount_kobo')
+            ->orderByDesc('id')
+            ->paginate(50);
+
+        return response()->json($items);
+    }
+
     public function reconcile(): JsonResponse
     {
         return response()->json($this->reconciliation->reconcile());

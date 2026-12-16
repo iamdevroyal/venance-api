@@ -98,6 +98,16 @@ class StoreAdminController extends Controller
         return response()->json($result);
     }
 
+    public function orders(): JsonResponse
+    {
+        $orders = StoreOrder::query()
+            ->with('product:id,code,name,category')
+            ->orderByDesc('id')
+            ->paginate(50);
+
+        return response()->json($orders);
+    }
+
     public function requeryOrder(StoreOrder $order): JsonResponse
     {
         return response()->json(['order' => $this->store->reconcileTimeoutTransaction($order)]);

@@ -146,6 +146,23 @@ class StaffAuthController extends Controller
         ]);
     }
 
+    public function me(Request $request): JsonResponse
+    {
+        /** @var StaffUser $staff */
+        $staff = $request->user('staff');
+
+        return response()->json([
+            'staff' => [
+                'id' => $staff->id,
+                'name' => $staff->name,
+                'email' => $staff->email,
+                'role' => $staff->role->value,
+                'mfa_enabled' => $staff->totp_enabled_at !== null,
+                'last_login_at' => $staff->last_login_at?->toIso8601String(),
+            ],
+        ]);
+    }
+
     public function logout(Request $request): JsonResponse
     {
         $staff = $request->user('staff');
