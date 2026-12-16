@@ -317,6 +317,7 @@ class Phase3SwapsAndMarketTest extends TestCase
     public function test_market_wash_trade_outlier_filtering_circuit_breaker_history_and_invalidation(): void
     {
         $this->seed(DatabaseSeeder::class);
+        \App\Domains\MarketData\Models\MarketPriceSnapshot::query()->delete();
 
         $userA = $this->createCustomer('+2348060000004', 'Sade', 'Williams', '0xdddddddddddddddddddddddddddddddddddddddd', 2);
         $userB = $this->createCustomer('+2348060000005', 'Kelechi', 'Eze', '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', 2);

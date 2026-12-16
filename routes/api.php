@@ -68,6 +68,7 @@ Route::prefix('v1')->group(function (): void {
             Route::delete('wallets/{wallet}', [LinkedWalletController::class, 'destroy']);
 
             Route::get('payout-accounts/banks', [PayoutAccountController::class, 'banks']);
+            Route::get('payout-accounts/resolve', [PayoutAccountController::class, 'resolve']);
             Route::get('payout-accounts', [PayoutAccountController::class, 'index']);
             Route::post('payout-accounts', [PayoutAccountController::class, 'store']);
 

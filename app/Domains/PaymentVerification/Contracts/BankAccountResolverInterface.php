@@ -17,4 +17,11 @@ interface BankAccountResolverInterface
      * @return array{banks: list<array{code: string, name: string, slug: string|null, type: string|null}>, source: string}
      */
     public function listNigerianBanks(): array;
+
+    /**
+     * Attempt non-destructive Paystack bank account name lookup for UI prefill.
+     *
+     * @return array{resolved: bool, account_name: string|null, source: string, message: string|null}
+     */
+    public function resolveAccountPreview(string $bankCode, string $accountNumber): array;
 }

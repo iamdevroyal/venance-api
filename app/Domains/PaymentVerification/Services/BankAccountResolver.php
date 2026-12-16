@@ -24,17 +24,18 @@ class BankAccountResolver implements BankAccountResolverInterface
                 ]);
             }
 
+            $baseUrl = rtrim((string) config('venance.payment.paystack_base_url', 'https://api.paystack.co'), '/');
             $response = Http::timeout(8)
                 ->withToken($secret)
                 ->acceptJson()
-                ->get('https://api.paystack.co/bank/resolve', [
+                ->get("{$baseUrl}/bank/resolve", [
                     'account_number' => $accountNumber,
                     'bank_code' => $bankCode,
                 ]);
 
             if (! $response->successful() || ! ($response->json('status') === true)) {
                 throw ValidationException::withMessages([
-                    'account_number' => ['Unable to verify Nigerian bank account details with bank resolver.'],
+                    'account_number' => [(string) ($response->json('message') ?? 'Unable to verify Nigerian bank account details with bank resolver.')],
                 ]);
             }
 
@@ -132,6 +133,62 @@ class BankAccountResolver implements BankAccountResolverInterface
         return [
             'banks' => $this->fallbackBanks(),
             'source' => 'fallback',
+        ];
+    }
+
+    public function resolveAccountPreview(string $bankCode, string $accountNumber): array
+    {
+        $cleanBank = trim($bankCode);
+        $cleanAcct = trim($accountNumber);
+        $secret = trim((string) config('venance.payment.paystack_secret_key', ''));
+
+        if ($secret === '') {
+            return [
+                'resolved' => false,
+                'account_name' => null,
+                'source' => 'manual',
+                'message' => 'Enter your legal account holder name matching your KYC profile.',
+            ];
+        }
+
+        $baseUrl = rtrim((string) config('venance.payment.paystack_base_url', 'https://api.paystack.co'), '/');
+
+        try {
+            $response = Http::timeout(8)
+                ->withToken($secret)
+                ->acceptJson()
+                ->get("{$baseUrl}/bank/resolve", [
+                    'account_number' => $cleanAcct,
+                    'bank_code' => $cleanBank,
+                ]);
+        } catch (Throwable) {
+            return [
+                'resolved' => false,
+                'account_name' => null,
+                'source' => 'unavailable',
+                'message' => 'Automatic bank name lookup is temporarily unreachable. Enter your legal account name manually.',
+            ];
+        }
+
+        $payload = $response->json() ?? [];
+        if (! $response->successful() || ($payload['status'] ?? false) !== true) {
+            throw ValidationException::withMessages([
+                'account_number' => [(string) ($payload['message'] ?? 'Could not resolve this 10-digit account number for the selected bank.')],
+            ]);
+        }
+
+        $resolvedName = trim((string) ($payload['data']['account_name'] ?? ''));
+        if ($resolvedName === '') {
+            throw ValidationException::withMessages([
+                'account_number' => ['Bank lookup returned an empty account holder name.'],
+            ]);
+        }
+
+        return [
+            'resolved' => true,
+            'account_name' => $resolvedName,
+            'source' => 'paystack',
+            'message' => null,
         ];
     }
 

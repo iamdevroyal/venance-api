@@ -11,6 +11,7 @@ use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class AuthConfigAndWalletCooldownTest extends TestCase
@@ -106,5 +107,64 @@ class AuthConfigAndWalletCooldownTest extends TestCase
                 'address' => '0x5555555555555555555555555555555555555555',
             ])
             ->assertUnprocessable();
+    }
+
+    public function test_payout_account_resolve_prefills_from_paystack_and_flags_kyc_match(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+
+        $user = User::query()->create([
+            'phone' => '+2348081119999',
+            'pin_hash' => Hash::make('123456'),
+            'status' => AccountStatus::Active,
+            'kyc_tier' => 1,
+            'phone_verified_at' => now(),
+        ]);
+        UserProfile::query()->create([
+            'user_id' => $user->id,
+            'first_name' => 'Ngozi',
+            'last_name' => 'Okonkwo',
+            'country_code' => 'NG',
+        ]);
+
+        $token = $user->createToken('customer-api', ['customer'])->plainTextToken;
+
+        Config::set('venance.payment.paystack_secret_key', 'sk_test_resolve_123');
+        Config::set('venance.payment.paystack_base_url', 'https://api.paystack.co');
+
+        Http::fake([
+            'https://api.paystack.co/bank/resolve*' => Http::sequence()
+                ->push([
+                    'status' => true,
+                    'message' => 'Account number resolved',
+                    'data' => [
+                        'account_number' => '0123456789',
+                        'account_name' => 'NGOZI OKONKWO',
+                    ],
+                ], 200)
+                ->push([
+                    'status' => true,
+                    'message' => 'Account number resolved',
+                    'data' => [
+                        'account_number' => '0987654321',
+                        'account_name' => 'ADEBAYO MUSA',
+                    ],
+                ], 200),
+        ]);
+
+        $this->withToken($token)
+            ->getJson('/api/v1/payout-accounts/resolve?bank_code=058&account_number=0123456789')
+            ->assertOk()
+            ->assertJsonPath('resolved', true)
+            ->assertJsonPath('account_name', 'NGOZI OKONKWO')
+            ->assertJsonPath('kyc_name_matched', true)
+            ->assertJsonPath('source', 'paystack');
+
+        $this->withToken($token)
+            ->getJson('/api/v1/payout-accounts/resolve?bank_code=058&account_number=0987654321')
+            ->assertOk()
+            ->assertJsonPath('resolved', true)
+            ->assertJsonPath('account_name', 'ADEBAYO MUSA')
+            ->assertJsonPath('kyc_name_matched', false);
     }
 }

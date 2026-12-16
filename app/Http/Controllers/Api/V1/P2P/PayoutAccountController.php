@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Api\V1\P2P;
 
 use App\Domains\PaymentVerification\Contracts\BankAccountResolverInterface;
 use App\Domains\PaymentVerification\Models\UserPayoutAccount;
+use App\Domains\PaymentVerification\Services\KycNameMatcher;
 use App\Domains\PaymentVerification\Services\PayoutAccountService;
 use App\Http\Controllers\Controller;
 use App\Models\User;
@@ -23,6 +24,40 @@ class PayoutAccountController extends Controller
     public function banks(BankAccountResolverInterface $resolver): JsonResponse
     {
         return response()->json($resolver->listNigerianBanks());
+    }
+
+    public function resolve(
+        Request $request,
+        BankAccountResolverInterface $resolver,
+        KycNameMatcher $nameMatcher,
+    ): JsonResponse {
+        $validated = $request->validate([
+            'bank_code' => ['required', 'string', 'max:16'],
+            'account_number' => ['required', 'digits:10'],
+        ]);
+
+        /** @var User $user */
+        $user = $request->user('customer');
+        $preview = $resolver->resolveAccountPreview($validated['bank_code'], $validated['account_number']);
+
+        $kycNameMatched = null;
+        $matchScore = null;
+        if ($preview['resolved'] && $preview['account_name'] !== null && $user->profile !== null) {
+            $match = $nameMatcher->evaluate($user->profile, $preview['account_name']);
+            $kycNameMatched = $match['matched'];
+            $matchScore = $match['score'];
+        }
+
+        return response()->json([
+            'resolved' => $preview['resolved'],
+            'account_name' => $preview['account_name'],
+            'bank_code' => trim($validated['bank_code']),
+            'account_number' => trim($validated['account_number']),
+            'kyc_name_matched' => $kycNameMatched,
+            'kyc_name_match_score' => $matchScore,
+            'source' => $preview['source'],
+            'message' => $preview['message'],
+        ]);
     }
 
     public function index(Request $request): JsonResponse
