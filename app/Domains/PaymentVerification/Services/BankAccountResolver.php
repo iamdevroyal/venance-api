@@ -15,9 +15,9 @@ class BankAccountResolver implements BankAccountResolverInterface
     public function resolveAccountName(string $bankCode, string $accountNumber, ?string $declaredName = null): string
     {
         $driver = (string) config('venance.payment.bank_resolver_driver', 'local');
+        $secret = trim((string) config('venance.payment.paystack_secret_key', ''));
 
-        if ($driver === 'paystack') {
-            $secret = (string) config('venance.payment.paystack_secret_key', '');
+        if ($driver === 'paystack' || ($secret !== '' && ! app()->runningUnitTests())) {
             if ($secret === '') {
                 throw ValidationException::withMessages([
                     'account_number' => ['Bank verification provider is not configured.'],
@@ -171,6 +171,15 @@ class BankAccountResolver implements BankAccountResolverInterface
         }
 
         $payload = $response->json() ?? [];
+        if ($response->status() === 401 || $response->status() === 403) {
+            return [
+                'resolved' => false,
+                'account_name' => null,
+                'source' => 'unavailable',
+                'message' => 'Bank verification service credentials need attention. Enter your legal account name manually.',
+            ];
+        }
+
         if (! $response->successful() || ($payload['status'] ?? false) !== true) {
             throw ValidationException::withMessages([
                 'account_number' => [(string) ($payload['message'] ?? 'Could not resolve this 10-digit account number for the selected bank.')],
