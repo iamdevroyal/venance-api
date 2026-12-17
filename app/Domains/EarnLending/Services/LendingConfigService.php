@@ -6,7 +6,7 @@ namespace App\Domains\EarnLending\Services;
 
 use App\Domains\AdminAudit\Models\SystemSetting;
 use App\Domains\AdminAudit\Services\AdminAuditService;
-use App\Domains\Escrow\Models\EscrowWalletConfiguration;
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\IdentityAccess\Models\StaffUser;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -24,10 +24,9 @@ class LendingConfigService
      */
     public function current(): array
     {
-        $earnAddress = strtolower((string) config('venance.lending.earn_pool_address'));
-        $vaultAddress = strtolower((string) config('venance.lending.collateral_vault_address'));
-        $p2pEscrowConfig = EscrowWalletConfiguration::query()->where('is_active', true)->first();
-        $p2pEscrowAddress = strtolower((string) ($p2pEscrowConfig?->address ?? config('venance.escrow.shared_address')));
+        $earnAddress = PlatformSettingsCatalog::earnPoolAddress();
+        $vaultAddress = PlatformSettingsCatalog::collateralVaultAddress();
+        $p2pEscrowAddress = PlatformSettingsCatalog::activeEscrowAddress();
 
         return [
             'earn_enabled' => SystemSetting::getBool('earn_enabled', (bool) config('venance.lending.earn_enabled', false)),
@@ -42,8 +41,8 @@ class LendingConfigService
             'cure_period_hours' => $this->getInt('loans_cure_period_hours', (int) config('venance.lending.cure_period_hours', 24)),
             'stale_price_ttl_minutes' => $this->getInt('loans_stale_price_ttl_minutes', (int) config('venance.lending.stale_price_ttl_minutes', 30)),
             'earn_platform_fee_bps' => $this->getInt('earn_platform_fee_bps', (int) config('venance.lending.earn_platform_fee_bps', 1000)),
-            'min_loan_ngn_kobo' => (int) config('venance.lending.min_loan_ngn_kobo', 500000),
-            'max_loan_ngn_kobo' => (int) config('venance.lending.max_loan_ngn_kobo', 500000000),
+            'min_loan_ngn_kobo' => $this->getInt('loans_min_ngn_kobo', (int) config('venance.lending.min_loan_ngn_kobo', 500000)),
+            'max_loan_ngn_kobo' => $this->getInt('loans_max_ngn_kobo', (int) config('venance.lending.max_loan_ngn_kobo', 500000000)),
             'custody_segregation' => [
                 'p2p_escrow_address' => $p2pEscrowAddress,
                 'earn_pool_address' => $earnAddress,

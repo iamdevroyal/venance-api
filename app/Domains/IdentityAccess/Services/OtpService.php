@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\IdentityAccess\Services;
 
 use App\Domains\AdminAudit\Models\SystemSetting;
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\IdentityAccess\Contracts\SmsTransportInterface;
 use App\Domains\IdentityAccess\Models\OtpChallenge;
 use Illuminate\Support\Facades\Hash;
@@ -21,7 +22,7 @@ class OtpService
 
     public function isEnabled(): bool
     {
-        $driver = strtolower((string) config('venance.auth.otp_driver', 'log'));
+        $driver = strtolower(PlatformSettingsCatalog::string('otp_driver', (string) config('venance.auth.otp_driver', 'log')));
 
         if ($driver === 'termii') {
             $explicit = config('venance.auth.otp_enabled');
@@ -34,7 +35,7 @@ class OtpService
                 return false;
             }
 
-            return trim((string) config('venance.auth.termii.api_key', '')) !== '';
+            return trim(PlatformSettingsCatalog::secret('termii_api_key', (string) config('venance.auth.termii.api_key', ''))) !== '';
         }
 
         $explicit = config('venance.auth.otp_enabled');
@@ -56,14 +57,14 @@ class OtpService
             return 'none';
         }
 
-        return strtolower((string) config('venance.auth.otp_driver', 'log'));
+        return strtolower(PlatformSettingsCatalog::string('otp_driver', (string) config('venance.auth.otp_driver', 'log')));
     }
 
     public function issue(string $phone, string $purpose): string
     {
         $normalizedPhone = $this->normalizeNigerianPhone($phone);
         $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-        $ttl = (int) config('venance.auth.otp_ttl_minutes', 10);
+        $ttl = max(1, PlatformSettingsCatalog::int('otp_ttl_minutes', (int) config('venance.auth.otp_ttl_minutes', 10)));
 
         OtpChallenge::query()->create([
             'phone' => $normalizedPhone,

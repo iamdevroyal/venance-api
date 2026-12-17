@@ -6,6 +6,7 @@ namespace App\Domains\Store\Services;
 
 use App\Domains\AdminAudit\Models\SystemSetting;
 use App\Domains\AdminAudit\Services\AdminAuditService;
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\BlockchainGateway\Contracts\BlockchainGatewayInterface;
 use App\Domains\Escrow\Models\EscrowDeposit;
 use App\Domains\Escrow\Models\EscrowWalletConfiguration;
@@ -304,7 +305,7 @@ class StoreOrderService
             ]);
         }
 
-        $driver = strtolower((string) config('venance.payment.gateway_driver', 'sandbox'));
+        $driver = strtolower(PlatformSettingsCatalog::string('payment_gateway_driver', (string) config('venance.payment.gateway_driver', 'sandbox')));
         $resolvedRef = $paymentReference ?: $freshCheck->payment_reference;
 
         if ($driver === 'paystack') {
@@ -473,7 +474,7 @@ class StoreOrderService
             ]);
         }
 
-        $requiredChainId = (int) config('verychain.chain_id', 4613);
+        $requiredChainId = PlatformSettingsCatalog::int('verychain_chain_id', (int) config('verychain.chain_id', 4613));
         if ($chainTx->chainId !== $requiredChainId) {
             throw ValidationException::withMessages([
                 'tx_hash' => ["Chain mismatch: expected Chain ID {$requiredChainId}."],
@@ -532,7 +533,7 @@ class StoreOrderService
             ]);
         }
 
-        $requiredConfirmations = (int) config('verychain.confirmations_required', 12);
+        $requiredConfirmations = max(1, PlatformSettingsCatalog::int('verychain_confirmations_required', (int) config('verychain.confirmations_required', 12)));
         if ($chainTx->confirmations < $requiredConfirmations) {
             throw ValidationException::withMessages([
                 'tx_hash' => ["Transaction has {$chainTx->confirmations} confirmations; {$requiredConfirmations} required."],

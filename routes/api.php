@@ -177,9 +177,13 @@ Route::prefix('v1')->group(function (): void {
                 ->middleware('staff.role:finance_operator,risk_officer,admin,super_admin');
             Route::post('escrow/releases/{release}/approve', [EscrowAdminController::class, 'approveRelease'])
                 ->middleware('staff.role:finance_operator,admin,super_admin');
+            Route::post('escrow/releases/{release}/manual-settle', [EscrowAdminController::class, 'manualSettleRelease'])
+                ->middleware('staff.role:finance_operator,admin,super_admin');
             Route::post('escrow/deposits/{deposit}/refund', [EscrowAdminController::class, 'initiateRefund'])
                 ->middleware('staff.role:dispute_officer,finance_operator,admin,super_admin');
             Route::post('escrow/refunds/{refund}/approve', [EscrowAdminController::class, 'approveRefund'])
+                ->middleware('staff.role:finance_operator,admin,super_admin');
+            Route::post('escrow/refunds/{refund}/manual-settle', [EscrowAdminController::class, 'manualSettleRefund'])
                 ->middleware('staff.role:finance_operator,admin,super_admin');
             Route::post('escrow/exceptions/{deposit}/resolve', [EscrowAdminController::class, 'resolveException'])
                 ->middleware('staff.role:finance_operator,dispute_officer,compliance_officer,admin,super_admin');

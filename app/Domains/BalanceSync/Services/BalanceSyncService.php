@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\BalanceSync\Services;
 
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\BalanceSync\Models\WalletBalanceSnapshot;
 use App\Domains\BlockchainGateway\Contracts\BlockchainGatewayInterface;
 use App\Domains\BlockchainGateway\Exceptions\BlockchainGatewayException;
@@ -20,7 +21,7 @@ class BalanceSyncService
     public function sync(UserWalletAddress $wallet, bool $forceRefresh = false): WalletBalanceSnapshot
     {
         $latest = $wallet->snapshots()->orderByDesc('synced_at')->orderByDesc('id')->first();
-        $cacheTtl = (int) config('venance.wallet.balance_cache_ttl_seconds', 15);
+        $cacheTtl = max(5, PlatformSettingsCatalog::int('wallet_balance_cache_ttl_seconds', (int) config('venance.wallet.balance_cache_ttl_seconds', 15)));
 
         if (
             ! $forceRefresh &&

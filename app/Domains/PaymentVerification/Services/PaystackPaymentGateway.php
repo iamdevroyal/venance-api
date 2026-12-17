@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\PaymentVerification\Services;
 
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\PaymentVerification\Contracts\PaymentGatewayInterface;
 use App\Domains\PaymentVerification\DTOs\PaymentInitResult;
 use App\Domains\PaymentVerification\DTOs\PaymentVerifyResult;
@@ -32,7 +33,7 @@ class PaystackPaymentGateway implements PaymentGatewayInterface
         }
 
         $secret = $this->requireSecretKey();
-        $baseUrl = rtrim((string) config('venance.payment.paystack_base_url', 'https://api.paystack.co'), '/');
+        $baseUrl = rtrim(PlatformSettingsCatalog::string('paystack_base_url', (string) config('venance.payment.paystack_base_url', 'https://api.paystack.co')), '/');
 
         $response = Http::timeout(10)
             ->withToken($secret)
@@ -82,7 +83,7 @@ class PaystackPaymentGateway implements PaymentGatewayInterface
         }
 
         $secret = $this->requireSecretKey();
-        $baseUrl = rtrim((string) config('venance.payment.paystack_base_url', 'https://api.paystack.co'), '/');
+        $baseUrl = rtrim(PlatformSettingsCatalog::string('paystack_base_url', (string) config('venance.payment.paystack_base_url', 'https://api.paystack.co')), '/');
 
         $response = Http::timeout(10)
             ->withToken($secret)
@@ -142,7 +143,7 @@ class PaystackPaymentGateway implements PaymentGatewayInterface
         }
 
         $secret = $this->requireSecretKey();
-        $baseUrl = rtrim((string) config('venance.payment.paystack_base_url', 'https://api.paystack.co'), '/');
+        $baseUrl = rtrim(PlatformSettingsCatalog::string('paystack_base_url', (string) config('venance.payment.paystack_base_url', 'https://api.paystack.co')), '/');
 
         // 1. Register / resolve Paystack NUBAN transfer recipient
         $recipientRes = Http::timeout(10)
@@ -196,7 +197,7 @@ class PaystackPaymentGateway implements PaymentGatewayInterface
 
     public function verifyWebhookSignature(string $rawBody, string $signatureHeader): bool
     {
-        $secret = (string) config('venance.payment.paystack_secret_key', '');
+        $secret = PlatformSettingsCatalog::secret('paystack_secret_key', (string) config('venance.payment.paystack_secret_key', ''));
         if ($secret === '') {
             return false;
         }
@@ -213,7 +214,7 @@ class PaystackPaymentGateway implements PaymentGatewayInterface
 
     private function resolveDriver(): string
     {
-        $driver = strtolower((string) config('venance.payment.gateway_driver', 'sandbox'));
+        $driver = strtolower(PlatformSettingsCatalog::string('payment_gateway_driver', (string) config('venance.payment.gateway_driver', 'sandbox')));
         if ($driver !== 'paystack' && app()->environment('production')) {
             throw ValidationException::withMessages([
                 'payment' => ['Paystack payment gateway driver is required in production (VENANCE_PAYMENT_GATEWAY_DRIVER=paystack).'],
@@ -225,7 +226,7 @@ class PaystackPaymentGateway implements PaymentGatewayInterface
 
     private function requireSecretKey(): string
     {
-        $secret = (string) config('venance.payment.paystack_secret_key', '');
+        $secret = PlatformSettingsCatalog::secret('paystack_secret_key', (string) config('venance.payment.paystack_secret_key', ''));
         if ($secret === '') {
             throw ValidationException::withMessages([
                 'payment' => ['PAYSTACK_SECRET_KEY is not configured.'],

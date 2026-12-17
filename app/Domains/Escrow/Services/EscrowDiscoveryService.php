@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\Escrow\Services;
 
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\BlockchainGateway\Contracts\ExplorerClientInterface;
 use App\Domains\Escrow\Models\EscrowDeposit;
 
@@ -26,7 +27,7 @@ class EscrowDiscoveryService
      */
     public function scanSharedEscrowAddress(): array
     {
-        $escrowAddress = strtolower((string) config('venance.escrow.shared_address'));
+        $escrowAddress = PlatformSettingsCatalog::activeEscrowAddress();
         $cursor = null;
         $processed = [];
 

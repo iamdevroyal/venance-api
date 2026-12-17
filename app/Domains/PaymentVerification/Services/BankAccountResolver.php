@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\PaymentVerification\Services;
 
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\PaymentVerification\Contracts\BankAccountResolverInterface;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -14,8 +15,8 @@ class BankAccountResolver implements BankAccountResolverInterface
 {
     public function resolveAccountName(string $bankCode, string $accountNumber, ?string $declaredName = null): string
     {
-        $driver = (string) config('venance.payment.bank_resolver_driver', 'local');
-        $secret = trim((string) config('venance.payment.paystack_secret_key', ''));
+        $driver = strtolower(PlatformSettingsCatalog::string('payment_bank_resolver_driver', (string) config('venance.payment.bank_resolver_driver', 'local')));
+        $secret = trim(PlatformSettingsCatalog::secret('paystack_secret_key', (string) config('venance.payment.paystack_secret_key', '')));
 
         if ($driver === 'paystack' || ($secret !== '' && ! app()->runningUnitTests())) {
             if ($secret === '') {
@@ -24,7 +25,7 @@ class BankAccountResolver implements BankAccountResolverInterface
                 ]);
             }
 
-            $baseUrl = rtrim((string) config('venance.payment.paystack_base_url', 'https://api.paystack.co'), '/');
+            $baseUrl = rtrim(PlatformSettingsCatalog::string('paystack_base_url', (string) config('venance.payment.paystack_base_url', 'https://api.paystack.co')), '/');
             $response = Http::timeout(8)
                 ->withToken($secret)
                 ->acceptJson()
@@ -78,8 +79,8 @@ class BankAccountResolver implements BankAccountResolverInterface
             ];
         }
 
-        $baseUrl = rtrim((string) config('venance.payment.paystack_base_url', 'https://api.paystack.co'), '/');
-        $secret = trim((string) config('venance.payment.paystack_secret_key', ''));
+        $baseUrl = rtrim(PlatformSettingsCatalog::string('paystack_base_url', (string) config('venance.payment.paystack_base_url', 'https://api.paystack.co')), '/');
+        $secret = trim(PlatformSettingsCatalog::secret('paystack_secret_key', (string) config('venance.payment.paystack_secret_key', '')));
 
         try {
             $request = Http::timeout(8)->acceptJson();
@@ -140,7 +141,7 @@ class BankAccountResolver implements BankAccountResolverInterface
     {
         $cleanBank = trim($bankCode);
         $cleanAcct = trim($accountNumber);
-        $secret = trim((string) config('venance.payment.paystack_secret_key', ''));
+        $secret = trim(PlatformSettingsCatalog::secret('paystack_secret_key', (string) config('venance.payment.paystack_secret_key', '')));
 
         if ($secret === '') {
             return [
@@ -151,7 +152,7 @@ class BankAccountResolver implements BankAccountResolverInterface
             ];
         }
 
-        $baseUrl = rtrim((string) config('venance.payment.paystack_base_url', 'https://api.paystack.co'), '/');
+        $baseUrl = rtrim(PlatformSettingsCatalog::string('paystack_base_url', (string) config('venance.payment.paystack_base_url', 'https://api.paystack.co')), '/');
 
         try {
             $response = Http::timeout(8)

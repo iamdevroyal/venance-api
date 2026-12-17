@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\Escrow\Models;
 
+use App\Domains\IdentityAccess\Models\StaffUser;
 use App\Domains\P2PMarketplace\Models\P2POrder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -48,5 +49,15 @@ class EscrowRefund extends Model
     public function deposit(): BelongsTo
     {
         return $this->belongsTo(EscrowDeposit::class, 'escrow_deposit_id');
+    }
+
+    public function initiatedBy(): BelongsTo
+    {
+        return $this->belongsTo(StaffUser::class, 'initiated_by_staff_id');
+    }
+
+    public function approvedBy(): BelongsTo
+    {
+        return $this->belongsTo(StaffUser::class, 'approved_by_staff_id');
     }
 }

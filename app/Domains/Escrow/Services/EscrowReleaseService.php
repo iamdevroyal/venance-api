@@ -6,8 +6,12 @@ namespace App\Domains\Escrow\Services;
 
 use App\Domains\AdminAudit\Models\SystemSetting;
 use App\Domains\AdminAudit\Services\AdminAuditService;
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
+use App\Domains\BlockchainGateway\Contracts\BlockchainGatewayInterface;
 use App\Domains\Escrow\Contracts\EscrowSignerInterface;
 use App\Domains\Escrow\Jobs\BroadcastEscrowReleaseJob;
+use App\Domains\Escrow\Models\EscrowDeposit;
+use App\Domains\Escrow\Models\EscrowRefund;
 use App\Domains\Escrow\Models\EscrowRelease;
 use App\Domains\Escrow\Models\EscrowWalletConfiguration;
 use App\Domains\IdentityAccess\Models\StaffUser;
@@ -24,6 +28,7 @@ use App\Domains\P2PMarketplace\Services\P2POrderService;
 use App\Domains\PaymentVerification\Models\PaymentRecord;
 use App\Domains\RiskCompliance\Models\RiskAlert;
 use App\Models\User;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Throwable;
@@ -32,6 +37,7 @@ class EscrowReleaseService
 {
     public function __construct(
         private readonly EscrowSignerInterface $signer,
+        private readonly BlockchainGatewayInterface $gateway,
         private readonly LedgerService $ledgerService,
         private readonly P2POrderService $orderService,
         private readonly AdminAuditService $audit,
@@ -97,7 +103,9 @@ class EscrowReleaseService
             $net = $gross->sub($fee);
 
             $escrowConfig = EscrowWalletConfiguration::query()->where('is_active', true)->first();
-            $threshold = WeiAmount::fromWei($this->normalizeInt($escrowConfig?->high_value_threshold_wei ?? (string) config('venance.escrow.high_value_threshold_wei')));
+            $threshold = WeiAmount::fromWei($this->normalizeInt(
+                $escrowConfig?->high_value_threshold_wei ?? PlatformSettingsCatalog::string('escrow_high_value_threshold_wei', (string) config('venance.escrow.high_value_threshold_wei')),
+            ));
             $requiresDual = $gross->gte($threshold);
 
             $created = EscrowRelease::query()->create([
@@ -145,17 +153,17 @@ class EscrowReleaseService
         return $release->fresh();
     }
 
-    public function approveHighValueRelease(EscrowRelease $release, StaffUser $approver): EscrowRelease
+    public function approveHighValueRelease(EscrowRelease $release, StaffUser $approver, ?Request $request = null): EscrowRelease
     {
         if (SystemSetting::getBool('emergency_pause', (bool) config('venance.emergency_pause', false))) {
             throw ValidationException::withMessages(['escrow' => ['Escrow releases are halted while emergency pause is active.']]);
         }
 
-        $updated = DB::transaction(function () use ($release, $approver): EscrowRelease {
+        $updated = DB::transaction(function () use ($release, $approver, $request): EscrowRelease {
             /** @var EscrowRelease $lockedRelease */
             $lockedRelease = EscrowRelease::query()->lockForUpdate()->findOrFail($release->id);
 
-            if (in_array($lockedRelease->status, ['confirmed', 'broadcasting', 'pending'], true)) {
+            if (in_array($lockedRelease->status, ['confirmed', 'broadcasting', 'pending', 'awaiting_manual_payout'], true)) {
                 return $lockedRelease;
             }
             if ($lockedRelease->status !== 'approval_required') {
@@ -165,10 +173,22 @@ class EscrowReleaseService
                 throw ValidationException::withMessages(['release' => ['Dual approval requires a different staff member than the initiator.']]);
             }
 
+            $before = ['status' => $lockedRelease->status, 'approved_by_staff_id' => $lockedRelease->approved_by_staff_id];
             $lockedRelease->approved_by_staff_id = $approver->id;
             $lockedRelease->approved_at = now();
             $lockedRelease->status = 'pending';
             $lockedRelease->save();
+
+            $this->audit->record(
+                actorType: StaffUser::class,
+                actorId: (int) $approver->id,
+                action: 'escrow_release.approved',
+                targetType: EscrowRelease::class,
+                targetId: $lockedRelease->id,
+                beforeState: $before,
+                afterState: ['status' => $lockedRelease->status, 'approved_by_staff_id' => $approver->id],
+                request: $request,
+            );
 
             DB::afterCommit(static fn () => BroadcastEscrowReleaseJob::dispatch($lockedRelease->id));
 
@@ -179,7 +199,8 @@ class EscrowReleaseService
     }
 
     /**
-     * Outbox worker execution: signs and broadcasts OUTSIDE any DB transaction or lock.
+     * Outbox worker execution: signs and broadcasts OUTSIDE any DB transaction or lock,
+     * or moves to awaiting_manual_payout when operator-signed payout mode is active.
      */
     public function broadcastPreparedRelease(int $releaseId): EscrowRelease
     {
@@ -190,13 +211,20 @@ class EscrowReleaseService
                 return null;
             }
 
+            if ($this->shouldUseManualPayout()) {
+                $locked->status = 'awaiting_manual_payout';
+                $locked->save();
+
+                return $locked;
+            }
+
             $locked->status = 'broadcasting';
             $locked->save();
 
             return $locked;
         });
 
-        if ($claimed === null) {
+        if ($claimed === null || $claimed->status === 'awaiting_manual_payout') {
             return EscrowRelease::query()->findOrFail($releaseId);
         }
 
@@ -234,9 +262,134 @@ class EscrowReleaseService
         $actorType = $claimed->approved_by_staff_id ? StaffUser::class : $claimed->initiated_by_type;
         $actorId = $claimed->approved_by_staff_id ? (int) $claimed->approved_by_staff_id : (int) $claimed->initiated_by_id;
 
-        return DB::transaction(function () use ($claimed, $txHash, $gasWei, $gross, $net, $fee, $actorType, $actorId): EscrowRelease {
+        return $this->finalizeConfirmedRelease(
+            releaseId: $claimed->id,
+            txHash: $txHash,
+            gasWei: $gasWei,
+            gross: $gross,
+            net: $net,
+            fee: $fee,
+            actorType: $actorType,
+            actorId: $actorId,
+            auditAction: 'escrow_release.completed',
+            reason: null,
+        );
+    }
+
+    /**
+     * Option 2 (D1): Operator-signed manual payout workflow verified on VeryChain JSON-RPC.
+     */
+    public function recordManualSettlement(
+        EscrowRelease $release,
+        StaffUser $operator,
+        string $rawTxHash,
+        string $notes,
+        ?Request $request = null,
+    ): EscrowRelease {
+        if (SystemSetting::getBool('emergency_pause', (bool) config('venance.emergency_pause', false))) {
+            throw ValidationException::withMessages(['escrow' => ['Escrow releases are halted while emergency pause is active.']]);
+        }
+
+        $txHash = strtolower(trim($rawTxHash));
+        if (! preg_match('/^0x[0-9a-f]{64}$/', $txHash)) {
+            throw ValidationException::withMessages(['tx_hash' => ['Provide a valid 66-character VeryChain tx hash (0x...).']]);
+        }
+
+        $fresh = EscrowRelease::query()->with('order')->findOrFail($release->id);
+        if ($fresh->status === 'confirmed' && strtolower((string) $fresh->tx_hash) === $txHash) {
+            return $fresh;
+        }
+
+        if ($fresh->status === 'approval_required') {
+            throw ValidationException::withMessages(['release' => ['High-value release must pass dual approval before manual settlement.']]);
+        }
+
+        if (! in_array($fresh->status, ['awaiting_manual_payout', 'failed', 'pending'], true)) {
+            throw ValidationException::withMessages(['release' => ["Release in status {$fresh->status} cannot be manually settled."]]);
+        }
+
+        $duplicate = EscrowRelease::query()->where('tx_hash', $txHash)->where('id', '!=', $fresh->id)->exists()
+            || EscrowRefund::query()->where('tx_hash', $txHash)->exists()
+            || EscrowDeposit::query()->where('tx_hash', $txHash)->exists();
+
+        if ($duplicate) {
+            throw ValidationException::withMessages(['tx_hash' => ['Transaction hash is already recorded on another escrow operation.']]);
+        }
+
+        // Verify outbound payout strictly on VeryChain JSON-RPC outside DB transaction.
+        $chainTx = $this->gateway->getTransactionDetails($txHash);
+        $expectedChainId = PlatformSettingsCatalog::int('verychain_chain_id', (int) config('verychain.chain_id', 4613));
+
+        if ($chainTx === null || $chainTx->chainId !== $expectedChainId || $chainTx->receiptSucceeded !== true || $chainTx->confirmations < 1) {
+            throw ValidationException::withMessages([
+                'tx_hash' => ['Release transaction not found or not yet confirmed succeeded on VeryChain JSON-RPC.'],
+            ]);
+        }
+
+        $expectedFrom = strtolower((string) ($fresh->order?->escrow_address ?: PlatformSettingsCatalog::activeEscrowAddress()));
+        if (strtolower($chainTx->fromAddress) !== $expectedFrom) {
+            throw ValidationException::withMessages([
+                'tx_hash' => ["Transaction sender ({$chainTx->fromAddress}) does not match shared escrow wallet ({$expectedFrom})."],
+            ]);
+        }
+
+        if (strtolower((string) ($chainTx->toAddress ?? '')) !== strtolower($fresh->destination_address)) {
+            throw ValidationException::withMessages([
+                'tx_hash' => ['Transaction recipient does not match locked buyer destination address.'],
+            ]);
+        }
+
+        $net = WeiAmount::fromWei($this->normalizeInt((string) $fresh->net_amount_wei));
+        if (bccomp($chainTx->value->toWei(), $net->toWei(), 0) !== 0) {
+            throw ValidationException::withMessages([
+                'tx_hash' => ["Transaction value ({$chainTx->value->toWei()} wei) does not match net release amount ({$net->toWei()} wei)."],
+            ]);
+        }
+
+        $gross = WeiAmount::fromWei($this->normalizeInt((string) $fresh->gross_amount_wei));
+        $fee = WeiAmount::fromWei($this->normalizeInt((string) $fresh->fee_wei));
+
+        return $this->finalizeConfirmedRelease(
+            releaseId: $fresh->id,
+            txHash: $txHash,
+            gasWei: '0',
+            gross: $gross,
+            net: $net,
+            fee: $fee,
+            actorType: StaffUser::class,
+            actorId: (int) $operator->id,
+            auditAction: 'escrow_release.manual_settled',
+            reason: trim($notes),
+            request: $request,
+        );
+    }
+
+    private function shouldUseManualPayout(): bool
+    {
+        return $this->signer instanceof DisabledDevEscrowSigner
+            || PlatformSettingsCatalog::signerMode(true) === 'manual';
+    }
+
+    private function finalizeConfirmedRelease(
+        int $releaseId,
+        string $txHash,
+        string $gasWei,
+        WeiAmount $gross,
+        WeiAmount $net,
+        WeiAmount $fee,
+        string $actorType,
+        int $actorId,
+        string $auditAction,
+        ?string $reason = null,
+        ?Request $request = null,
+    ): EscrowRelease {
+        return DB::transaction(function () use ($releaseId, $txHash, $gasWei, $gross, $net, $fee, $actorType, $actorId, $auditAction, $reason, $request): EscrowRelease {
             /** @var EscrowRelease $lockedRelease */
-            $lockedRelease = EscrowRelease::query()->lockForUpdate()->findOrFail($claimed->id);
+            $lockedRelease = EscrowRelease::query()->lockForUpdate()->findOrFail($releaseId);
+            if ($lockedRelease->status === 'confirmed') {
+                return $lockedRelease;
+            }
+
             /** @var P2POrder $order */
             $order = P2POrder::query()->lockForUpdate()->findOrFail($lockedRelease->order_id);
 
@@ -306,10 +459,12 @@ class EscrowReleaseService
             $this->audit->record(
                 actorType: $actorType,
                 actorId: $actorId,
-                action: 'escrow_release.completed',
+                action: $auditAction,
                 targetType: EscrowRelease::class,
                 targetId: $lockedRelease->id,
+                reason: $reason,
                 afterState: ['tx_hash' => $lockedRelease->tx_hash, 'net_amount_wei' => $net->toWei()],
+                request: $request,
             );
 
             DB::afterCommit(fn () => $this->marketData->invalidateAndRefresh());

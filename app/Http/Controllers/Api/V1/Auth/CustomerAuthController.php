@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api\V1\Auth;
 
 use App\Domains\AdminAudit\Models\SystemSetting;
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\IdentityAccess\Enums\AccountStatus;
 use App\Domains\IdentityAccess\Models\PolicyConsent;
 use App\Domains\IdentityAccess\Models\UserProfile;
@@ -58,7 +59,7 @@ class CustomerAuthController extends Controller
 
         return response()->json([
             'message' => 'Verification code dispatched if the number is eligible.',
-            'expires_in_minutes' => (int) config('venance.auth.otp_ttl_minutes', 10),
+            'expires_in_minutes' => max(1, PlatformSettingsCatalog::int('otp_ttl_minutes', (int) config('venance.auth.otp_ttl_minutes', 10))),
         ], Response::HTTP_ACCEPTED);
     }
 
@@ -110,7 +111,7 @@ class CustomerAuthController extends Controller
                 'first_name' => trim($validated['first_name']),
                 'middle_name' => isset($validated['middle_name']) ? trim($validated['middle_name']) : null,
                 'last_name' => trim($validated['last_name']),
-                'country_code' => (string) config('venance.initial_market', 'NG'),
+                'country_code' => PlatformSettingsCatalog::string('initial_market', (string) config('venance.initial_market', 'NG')),
             ]);
 
             $policies = [
@@ -151,8 +152,8 @@ class CustomerAuthController extends Controller
 
         $phone = $this->otpService->normalizeNigerianPhone($validated['phone']);
         $lockKey = 'auth:pin-failures:'.sha1($phone);
-        $maxAttempts = max(1, (int) config('venance.auth.pin_max_attempts', 5));
-        $decaySeconds = max(60, (int) config('venance.auth.pin_lockout_minutes', 15) * 60);
+        $maxAttempts = max(1, PlatformSettingsCatalog::int('pin_max_attempts', (int) config('venance.auth.pin_max_attempts', 5)));
+        $decaySeconds = max(60, PlatformSettingsCatalog::int('pin_lockout_minutes', (int) config('venance.auth.pin_lockout_minutes', 15)) * 60);
 
         if (RateLimiter::tooManyAttempts($lockKey, $maxAttempts)) {
             $seconds = RateLimiter::availableIn($lockKey);
@@ -217,8 +218,8 @@ class CustomerAuthController extends Controller
 
         $phone = $this->otpService->normalizeNigerianPhone($validated['phone']);
         $lockKey = 'auth:pin-failures:'.sha1($phone);
-        $maxAttempts = max(1, (int) config('venance.auth.pin_max_attempts', 5));
-        $decaySeconds = max(60, (int) config('venance.auth.pin_lockout_minutes', 15) * 60);
+        $maxAttempts = max(1, PlatformSettingsCatalog::int('pin_max_attempts', (int) config('venance.auth.pin_max_attempts', 5)));
+        $decaySeconds = max(60, PlatformSettingsCatalog::int('pin_lockout_minutes', (int) config('venance.auth.pin_lockout_minutes', 15)) * 60);
 
         if (RateLimiter::tooManyAttempts($lockKey, $maxAttempts)) {
             return response()->json([
@@ -346,7 +347,7 @@ class CustomerAuthController extends Controller
                 $profile->date_of_birth = $validated['date_of_birth'] ?: null;
             }
             if (! $profile->exists) {
-                $profile->country_code = (string) config('venance.initial_market', 'NG');
+                $profile->country_code = PlatformSettingsCatalog::string('initial_market', (string) config('venance.initial_market', 'NG'));
             }
             $profile->save();
         });

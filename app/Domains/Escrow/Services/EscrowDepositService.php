@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\Escrow\Services;
 
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\BlockchainGateway\Contracts\BlockchainGatewayInterface;
 use App\Domains\Escrow\Models\BlockchainTransaction;
 use App\Domains\Escrow\Models\BlockchainTransactionEvent;
@@ -52,7 +53,7 @@ class EscrowDepositService
     ): EscrowDeposit {
         $txHash = strtolower(trim($rawTxHash));
         $network = BlockchainNetwork::query()
-            ->where('chain_id', (int) config('verychain.chain_id', 4613))
+            ->where('chain_id', PlatformSettingsCatalog::int('verychain_chain_id', (int) config('verychain.chain_id', 4613)))
             ->firstOrFail();
 
         // Check uniqueness first: one tx_hash can NEVER credit two orders.
@@ -74,7 +75,7 @@ class EscrowDepositService
         }
 
         $chainTx = $this->gateway->getTransactionDetails($txHash);
-        $escrowAddress = strtolower((string) ($hintedOrder?->escrow_address ?? config('venance.escrow.shared_address')));
+        $escrowAddress = strtolower((string) ($hintedOrder?->escrow_address ?: PlatformSettingsCatalog::activeEscrowAddress()));
 
         if ($chainTx === null) {
             // Mempool / not yet indexed: record hint as confirming if order is awaiting deposit, never fund.
@@ -147,7 +148,7 @@ class EscrowDepositService
         }
 
         /** @var P2POrder $order */
-        $requiredConfirmations = (int) config('verychain.confirmations_required', 12);
+        $requiredConfirmations = max(1, PlatformSettingsCatalog::int('verychain_confirmations_required', (int) config('verychain.confirmations_required', 12)));
 
         if ($chainTx->blockNumber === null || $chainTx->confirmations < $requiredConfirmations) {
             return DB::transaction(function () use ($order, $chainTx, $bt, $submittedBy): EscrowDeposit {

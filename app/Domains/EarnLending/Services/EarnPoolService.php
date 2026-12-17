@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\EarnLending\Services;
 
 use App\Domains\AdminAudit\Models\SystemSetting;
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\BlockchainGateway\Contracts\BlockchainGatewayInterface;
 use App\Domains\EarnLending\Models\CollateralPosition;
 use App\Domains\EarnLending\Models\LendingPool;
@@ -191,7 +192,7 @@ class EarnPoolService
             throw ValidationException::withMessages(['tx_hash' => ['Transaction not yet found on VeryChain RPC.']]);
         }
 
-        $requiredChainId = (int) config('verychain.chain_id', 4613);
+        $requiredChainId = PlatformSettingsCatalog::int('verychain_chain_id', (int) config('verychain.chain_id', 4613));
         if ($chainTx->chainId !== $requiredChainId || $chainTx->receiptSucceeded !== true) {
             throw ValidationException::withMessages(['tx_hash' => ['Transaction failed or does not match VeryChain Chain ID 4613.']]);
         }
@@ -219,7 +220,7 @@ class EarnPoolService
             throw ValidationException::withMessages(['tx_hash' => ["Expected exact deposit {$expectedWei} wei."]]);
         }
 
-        $requiredConfs = (int) config('verychain.confirmations_required', 12);
+        $requiredConfs = max(1, PlatformSettingsCatalog::int('verychain_confirmations_required', (int) config('verychain.confirmations_required', 12)));
         if ($chainTx->confirmations < $requiredConfs) {
             throw ValidationException::withMessages(['tx_hash' => ["Needs {$requiredConfs} confirmations (currently {$chainTx->confirmations})."]]);
         }

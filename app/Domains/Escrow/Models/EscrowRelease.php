@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\Escrow\Models;
 
+use App\Domains\IdentityAccess\Models\StaffUser;
 use App\Domains\P2PMarketplace\Models\P2POrder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -48,5 +49,10 @@ class EscrowRelease extends Model
     public function order(): BelongsTo
     {
         return $this->belongsTo(P2POrder::class, 'order_id');
+    }
+
+    public function approvedBy(): BelongsTo
+    {
+        return $this->belongsTo(StaffUser::class, 'approved_by_staff_id');
     }
 }

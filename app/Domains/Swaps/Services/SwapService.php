@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\Swaps\Services;
 
 use App\Domains\AdminAudit\Models\SystemSetting;
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\Ledger\DTOs\LedgerPostingLine;
 use App\Domains\Ledger\Enums\AssetCode;
 use App\Domains\Ledger\Enums\EntryDirection;
@@ -292,7 +293,7 @@ class SwapService
             $lockedQuote->save();
 
             $settlementRef = $this->liquidity->buildSettlementReference($lockedQuote);
-            if ($lockedQuote->to_asset === 'NGN' && $validatedPayoutAccount !== null && strtolower((string) config('venance.payment.gateway_driver', 'sandbox')) === 'paystack') {
+            if ($lockedQuote->to_asset === 'NGN' && $validatedPayoutAccount !== null && strtolower(PlatformSettingsCatalog::string('payment_gateway_driver', (string) config('venance.payment.gateway_driver', 'sandbox'))) === 'paystack') {
                 $transfer = $this->paymentGateway->sendNgnPayout(
                     bankCode: $validatedPayoutAccount->bank_code,
                     accountNumber: $validatedPayoutAccount->account_number,

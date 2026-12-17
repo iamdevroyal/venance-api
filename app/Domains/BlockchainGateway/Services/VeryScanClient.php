@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\BlockchainGateway\Services;
 
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\BlockchainGateway\Contracts\ExplorerClientInterface;
 use App\Domains\BlockchainGateway\Exceptions\BlockchainGatewayException;
 use Illuminate\Http\Client\ConnectionException;
@@ -90,8 +91,8 @@ class VeryScanClient implements ExplorerClientInterface
      */
     private function get(string $path, array $query = []): ?array
     {
-        $baseUrl = rtrim((string) config('verychain.veryscan_base_url', 'https://www.veryscan.io'), '/');
-        $timeout = (int) config('verychain.veryscan_timeout_seconds', 8);
+        $baseUrl = rtrim(PlatformSettingsCatalog::string('verychain_veryscan_base_url', (string) config('verychain.veryscan_base_url', 'https://www.veryscan.io')), '/');
+        $timeout = max(2, PlatformSettingsCatalog::int('verychain_veryscan_timeout_seconds', (int) config('verychain.veryscan_timeout_seconds', 8)));
 
         try {
             $response = Http::timeout($timeout)

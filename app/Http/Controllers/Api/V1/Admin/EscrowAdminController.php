@@ -44,7 +44,7 @@ class EscrowAdminController extends Controller
     public function releases(Request $request): JsonResponse
     {
         $query = EscrowRelease::query()
-            ->with('order:id,reference,status,buyer_destination_address')
+            ->with(['order:id,reference,status,buyer_destination_address', 'approvedBy:id,name,email'])
             ->orderByDesc('id');
 
         $status = trim((string) $request->query('status', ''));
@@ -58,7 +58,12 @@ class EscrowAdminController extends Controller
     public function refunds(Request $request): JsonResponse
     {
         $query = EscrowRefund::query()
-            ->with('order:id,reference,status', 'deposit:id,tx_hash,amount_wei,status')
+            ->with([
+                'order:id,reference,status',
+                'deposit:id,tx_hash,amount_wei,status',
+                'initiatedBy:id,name,email',
+                'approvedBy:id,name,email',
+            ])
             ->orderByDesc('id');
 
         $status = trim((string) $request->query('status', ''));
@@ -92,7 +97,27 @@ class EscrowAdminController extends Controller
     {
         /** @var StaffUser $staff */
         $staff = $request->user('staff');
-        $updated = $this->releaseService->approveHighValueRelease($release, $staff);
+        $updated = $this->releaseService->approveHighValueRelease($release, $staff, $request);
+
+        return response()->json(['release' => $updated]);
+    }
+
+    public function manualSettleRelease(Request $request, EscrowRelease $release): JsonResponse
+    {
+        $validated = $request->validate([
+            'tx_hash' => ['required', 'string', 'size:66'],
+            'notes' => ['required', 'string', 'min:5', 'max:500'],
+        ]);
+
+        /** @var StaffUser $staff */
+        $staff = $request->user('staff');
+        $updated = $this->releaseService->recordManualSettlement(
+            release: $release,
+            operator: $staff,
+            rawTxHash: $validated['tx_hash'],
+            notes: $validated['notes'],
+            request: $request,
+        );
 
         return response()->json(['release' => $updated]);
     }
@@ -123,7 +148,27 @@ class EscrowAdminController extends Controller
     {
         /** @var StaffUser $staff */
         $staff = $request->user('staff');
-        $updated = $this->refundService->approveHighValueRefund($refund, $staff);
+        $updated = $this->refundService->approveHighValueRefund($refund, $staff, $request);
+
+        return response()->json(['refund' => $updated]);
+    }
+
+    public function manualSettleRefund(Request $request, EscrowRefund $refund): JsonResponse
+    {
+        $validated = $request->validate([
+            'tx_hash' => ['required', 'string', 'size:66'],
+            'notes' => ['required', 'string', 'min:5', 'max:500'],
+        ]);
+
+        /** @var StaffUser $staff */
+        $staff = $request->user('staff');
+        $updated = $this->refundService->recordManualRefund(
+            refund: $refund,
+            operator: $staff,
+            rawTxHash: $validated['tx_hash'],
+            notes: $validated['notes'],
+            request: $request,
+        );
 
         return response()->json(['refund' => $updated]);
     }

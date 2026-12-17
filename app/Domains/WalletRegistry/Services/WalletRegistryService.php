@@ -6,6 +6,7 @@ namespace App\Domains\WalletRegistry\Services;
 
 use App\Domains\AdminAudit\Models\SystemSetting;
 use App\Domains\AdminAudit\Services\AdminAuditService;
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\WalletRegistry\Models\BlockchainNetwork;
 use App\Domains\WalletRegistry\Models\UserWalletAddress;
 use App\Models\User;
@@ -29,7 +30,7 @@ class WalletRegistryService
         ?Request $request = null,
     ): UserWalletAddress {
         $address = $this->normalizeAddress($rawAddress);
-        $chainId = (int) config('verychain.chain_id', 4613);
+        $chainId = PlatformSettingsCatalog::int('verychain_chain_id', (int) config('verychain.chain_id', 4613));
 
         if ($user->recovery_cooldown_until !== null && $user->recovery_cooldown_until->isFuture()) {
             throw ValidationException::withMessages([
@@ -91,7 +92,7 @@ class WalletRegistryService
                 ]);
             }
 
-            $maxActive = (int) config('venance.wallet.max_active_per_user', 1);
+            $maxActive = max(1, PlatformSettingsCatalog::int('wallet_max_active_per_user', (int) config('venance.wallet.max_active_per_user', 1)));
             $before = null;
 
             if ($activeWallets->count() >= $maxActive) {

@@ -6,6 +6,7 @@ namespace App\Domains\Store\Services;
 
 use App\Domains\AdminAudit\Models\SystemSetting;
 use App\Domains\AdminAudit\Services\AdminAuditService;
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\IdentityAccess\Models\StaffUser;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -28,7 +29,7 @@ class StoreConfigService
             'min_kyc_tier' => $this->getInt('store_min_kyc_tier', (int) config('venance.store.min_kyc_tier', 1)),
             'payment_ttl_minutes' => $this->getInt('store_payment_ttl_minutes', (int) config('venance.store.payment_ttl_minutes', 15)),
             'max_order_kobo' => $this->getInt('store_max_order_kobo', (int) config('venance.store.max_order_kobo', 10000000)),
-            'provider_driver' => (string) config('venance.store.provider_driver', 'sandbox'),
+            'provider_driver' => PlatformSettingsCatalog::string('store_provider_driver', (string) config('venance.store.provider_driver', 'sandbox')),
             'supported_payment_methods' => ['very_escrow', 'ngn'],
         ];
     }

@@ -30,6 +30,7 @@ return [
         'shared_address' => strtolower((string) env('ESCROW_SHARED_ADDRESS', '0x000000000000000000000000000000000000e5c0')),
         'max_liability_wei' => (string) env('ESCROW_MAX_LIABILITY_WEI', '100000000000000000000000'),
         'high_value_threshold_wei' => (string) env('ESCROW_HIGH_VALUE_THRESHOLD_WEI', '5000000000000000000000'),
+        'signer_mode' => env('ESCROW_SIGNER_MODE', 'manual'), // manual | remote
     ],
 
     'p2p' => [

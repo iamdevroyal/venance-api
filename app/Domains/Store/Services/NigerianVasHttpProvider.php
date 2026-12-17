@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\Store\Services;
 
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\Store\Contracts\StoreProviderInterface;
 use App\Domains\Store\DTOs\ProviderPurchaseResult;
 use App\Domains\Store\DTOs\StoreAvailabilityResult;
@@ -37,7 +38,7 @@ class NigerianVasHttpProvider implements StoreProviderInterface
 
     public function purchase(StoreOrder $order, StoreProduct $product, string $requestReference): ProviderPurchaseResult
     {
-        $driver = (string) config('venance.store.provider_driver', 'sandbox');
+        $driver = strtolower(PlatformSettingsCatalog::string('store_provider_driver', (string) config('venance.store.provider_driver', 'sandbox')));
 
         if ($driver === 'sandbox') {
             return new ProviderPurchaseResult(
@@ -63,7 +64,7 @@ class NigerianVasHttpProvider implements StoreProviderInterface
             );
         }
 
-        $timeout = max(3, (int) config('venance.store.timeout_seconds', 15));
+        $timeout = max(3, PlatformSettingsCatalog::int('store_timeout_seconds', (int) config('venance.store.timeout_seconds', 15)));
 
         try {
             if ($product->provider_code === 'reloadly') {
@@ -84,7 +85,7 @@ class NigerianVasHttpProvider implements StoreProviderInterface
 
     public function queryTransaction(ProviderTransaction $transaction, StoreOrder $order): ProviderPurchaseResult
     {
-        $driver = (string) config('venance.store.provider_driver', 'sandbox');
+        $driver = strtolower(PlatformSettingsCatalog::string('store_provider_driver', (string) config('venance.store.provider_driver', 'sandbox')));
         if ($driver === 'sandbox') {
             return new ProviderPurchaseResult(
                 status: 'succeeded',
@@ -99,11 +100,11 @@ class NigerianVasHttpProvider implements StoreProviderInterface
             );
         }
 
-        $timeout = max(3, (int) config('venance.store.timeout_seconds', 15));
+        $timeout = max(3, PlatformSettingsCatalog::int('store_timeout_seconds', (int) config('venance.store.timeout_seconds', 15)));
 
         try {
             if ($transaction->provider_code === 'reloadly') {
-                $baseUrl = rtrim((string) config('venance.store.reloadly.base_url'), '/');
+                $baseUrl = rtrim(PlatformSettingsCatalog::string('store_reloadly_base_url', (string) config('venance.store.reloadly.base_url', 'https://topups-sandbox.reloadly.com')), '/');
                 $token = $this->getReloadlyToken($baseUrl, $timeout);
                 $response = Http::timeout($timeout)
                     ->withToken($token)
@@ -125,11 +126,11 @@ class NigerianVasHttpProvider implements StoreProviderInterface
                 );
             }
 
-            $baseUrl = rtrim((string) config('venance.store.vtpass.base_url'), '/');
+            $baseUrl = rtrim(PlatformSettingsCatalog::string('store_vtpass_base_url', (string) config('venance.store.vtpass.base_url', 'https://sandbox.vtpass.com/api')), '/');
             $response = Http::timeout($timeout)
                 ->withHeaders([
-                    'api-key' => (string) config('venance.store.vtpass.api_key'),
-                    'secret-key' => (string) config('venance.store.vtpass.secret_key'),
+                    'api-key' => PlatformSettingsCatalog::secret('store_vtpass_api_key', (string) config('venance.store.vtpass.api_key', '')),
+                    'secret-key' => PlatformSettingsCatalog::secret('store_vtpass_secret_key', (string) config('venance.store.vtpass.secret_key', '')),
                 ])
                 ->post("{$baseUrl}/requery", [
                     'request_id' => $transaction->request_reference,
@@ -164,7 +165,7 @@ class NigerianVasHttpProvider implements StoreProviderInterface
 
     private function purchaseVtpass(StoreOrder $order, StoreProduct $product, string $requestReference, int $timeout): ProviderPurchaseResult
     {
-        $baseUrl = rtrim((string) config('venance.store.vtpass.base_url'), '/');
+        $baseUrl = rtrim(PlatformSettingsCatalog::string('store_vtpass_base_url', (string) config('venance.store.vtpass.base_url', 'https://sandbox.vtpass.com/api')), '/');
         $amountNgn = (int) bcdiv((string) $order->subtotal_kobo, '100', 0);
 
         $payload = [
@@ -182,8 +183,8 @@ class NigerianVasHttpProvider implements StoreProviderInterface
 
         $response = Http::timeout($timeout)
             ->withHeaders([
-                'api-key' => (string) config('venance.store.vtpass.api_key'),
-                'secret-key' => (string) config('venance.store.vtpass.secret_key'),
+                'api-key' => PlatformSettingsCatalog::secret('store_vtpass_api_key', (string) config('venance.store.vtpass.api_key', '')),
+                'secret-key' => PlatformSettingsCatalog::secret('store_vtpass_secret_key', (string) config('venance.store.vtpass.secret_key', '')),
             ])
             ->post("{$baseUrl}/pay", $payload);
 
@@ -215,7 +216,7 @@ class NigerianVasHttpProvider implements StoreProviderInterface
 
     private function purchaseReloadly(StoreOrder $order, StoreProduct $product, string $requestReference, int $timeout): ProviderPurchaseResult
     {
-        $baseUrl = rtrim((string) config('venance.store.reloadly.base_url'), '/');
+        $baseUrl = rtrim(PlatformSettingsCatalog::string('store_reloadly_base_url', (string) config('venance.store.reloadly.base_url', 'https://topups-sandbox.reloadly.com')), '/');
         $amountNgn = bcdiv((string) $order->subtotal_kobo, '100', 2);
         $token = $this->getReloadlyToken($baseUrl, $timeout);
 
@@ -261,8 +262,8 @@ class NigerianVasHttpProvider implements StoreProviderInterface
         $cacheKey = 'store:reloadly:token:'.sha1($audienceUrl);
 
         return (string) Cache::remember($cacheKey, 3000, function () use ($audienceUrl, $timeout): string {
-            $clientId = (string) config('venance.store.reloadly.client_id', '');
-            $clientSecret = (string) config('venance.store.reloadly.client_secret', '');
+            $clientId = PlatformSettingsCatalog::secret('store_reloadly_client_id', (string) config('venance.store.reloadly.client_id', ''));
+            $clientSecret = PlatformSettingsCatalog::secret('store_reloadly_client_secret', (string) config('venance.store.reloadly.client_secret', ''));
 
             if ($clientId === '' || $clientSecret === '') {
                 return '';

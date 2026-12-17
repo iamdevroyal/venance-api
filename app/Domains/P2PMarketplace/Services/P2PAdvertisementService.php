@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\P2PMarketplace\Services;
 
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\Ledger\ValueObjects\WeiAmount;
 use App\Domains\P2PMarketplace\Enums\AdSide;
 use App\Domains\P2PMarketplace\Models\P2PAdvertisement;
@@ -27,7 +28,7 @@ class P2PAdvertisementService
         $total = WeiAmount::fromWei($totalQuantityWei);
         $min = WeiAmount::fromWei($minOrderWei);
         $max = WeiAmount::fromWei($maxOrderWei);
-        $platformMin = WeiAmount::fromWei((string) config('venance.p2p.min_order_wei', '1000000000000000000'));
+        $platformMin = WeiAmount::fromWei(PlatformSettingsCatalog::string('p2p_min_order_wei', (string) config('venance.p2p.min_order_wei', '1000000000000000000')));
 
         if ($priceKoboPerVery <= 0) {
             throw ValidationException::withMessages(['price_kobo_per_very' => ['Price must be positive.']]);

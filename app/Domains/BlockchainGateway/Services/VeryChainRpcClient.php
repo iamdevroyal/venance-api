@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\BlockchainGateway\Services;
 
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\BlockchainGateway\Contracts\BlockchainGatewayInterface;
 use App\Domains\BlockchainGateway\DTOs\BalanceReadResult;
 use App\Domains\BlockchainGateway\DTOs\ChainTransactionData;
@@ -17,7 +18,7 @@ class VeryChainRpcClient implements BlockchainGatewayInterface
 {
     public function assertChainId(): int
     {
-        $expected = (int) config('verychain.chain_id', 4613);
+        $expected = PlatformSettingsCatalog::int('verychain_chain_id', (int) config('verychain.chain_id', 4613));
         [$rawChainId] = $this->callWithFallback('eth_chainId', []);
 
         if (! is_string($rawChainId)) {
@@ -124,10 +125,9 @@ class VeryChainRpcClient implements BlockchainGatewayInterface
      */
     private function callWithFallback(string $method, array $params): array
     {
-        $endpoints = array_values(array_filter([
-            config('verychain.rpc_url'),
-            config('verychain.fallback_rpc_url'),
-        ]));
+        $primary = PlatformSettingsCatalog::string('verychain_rpc_url', (string) config('verychain.rpc_url', 'https://rpc.verylabs.io'));
+        $fallback = PlatformSettingsCatalog::string('verychain_fallback_rpc_url', (string) (config('verychain.fallback_rpc_url') ?? ''));
+        $endpoints = array_values(array_filter([$primary, $fallback], static fn (string $u): bool => trim($u) !== ''));
 
         $lastException = null;
         foreach ($endpoints as $endpoint) {
@@ -149,7 +149,7 @@ class VeryChainRpcClient implements BlockchainGatewayInterface
      */
     private function postJsonRpc(string $endpoint, string $method, array $params): mixed
     {
-        $timeout = (int) config('verychain.rpc_timeout_seconds', 8);
+        $timeout = max(2, PlatformSettingsCatalog::int('verychain_rpc_timeout_seconds', (int) config('verychain.rpc_timeout_seconds', 8)));
 
         try {
             $response = Http::timeout($timeout)

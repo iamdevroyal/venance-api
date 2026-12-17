@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\V1\Store;
 
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\Store\Models\StoreOrder;
 use App\Domains\Store\Models\StoreProduct;
 use App\Domains\Store\Services\StoreOrderService;
@@ -127,7 +128,7 @@ class StoreController extends Controller
 
     public function webhook(Request $request, string $provider): JsonResponse
     {
-        $secret = (string) config('venance.store.webhook_secret', '');
+        $secret = PlatformSettingsCatalog::secret('store_webhook_secret', (string) config('venance.store.webhook_secret', ''));
         if ($secret === '' && app()->environment('production')) {
             throw new HttpException(503, 'Store webhook verification secret is not configured.');
         }

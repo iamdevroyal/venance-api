@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\P2PMarketplace\Services;
 
 use App\Domains\AdminAudit\Models\SystemSetting;
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\Escrow\Models\EscrowWalletConfiguration;
 use App\Domains\Ledger\ValueObjects\WeiAmount;
 use App\Domains\P2PMarketplace\Enums\AdSide;
@@ -103,8 +104,8 @@ class P2POrderService
             }
 
             $escrowConfig = EscrowWalletConfiguration::query()->where('is_active', true)->lockForUpdate()->first();
-            $escrowAddress = $escrowConfig?->address ?? strtolower((string) config('venance.escrow.shared_address'));
-            $maxLiability = WeiAmount::fromWei($this->normalizeInt($escrowConfig?->max_liability_wei ?? (string) config('venance.escrow.max_liability_wei')));
+            $escrowAddress = $escrowConfig?->address ?? PlatformSettingsCatalog::activeEscrowAddress();
+            $maxLiability = WeiAmount::fromWei($this->normalizeInt($escrowConfig?->max_liability_wei ?? PlatformSettingsCatalog::string('escrow_max_liability_wei', (string) config('venance.escrow.max_liability_wei'))));
             $currentLiability = WeiAmount::fromWei($this->normalizeInt($escrowConfig?->current_open_liability_wei ?? '0'));
 
             $suffixWei = $this->allocateUniqueSuffix($requestedWei);
@@ -127,7 +128,7 @@ class P2POrderService
                 self::WEI_PER_VERY,
                 0,
             );
-            $feeBps = (string) config('venance.p2p.fee_bps', 50);
+            $feeBps = (string) PlatformSettingsCatalog::int('p2p_fee_bps', (int) config('venance.p2p.fee_bps', 50));
             $feeWei = bcdiv(bcmul($requestedWei->toWei(), $feeBps, 0), '10000', 0);
 
             $lockedAd->available_quantity_wei = $available->sub($requestedWei)->toWei();
@@ -136,7 +137,7 @@ class P2POrderService
             }
             $lockedAd->save();
 
-            $depositMinutes = (int) config('venance.p2p.deposit_deadline_minutes', 30);
+            $depositMinutes = max(1, PlatformSettingsCatalog::int('p2p_deposit_deadline_minutes', (int) config('venance.p2p.deposit_deadline_minutes', 30)));
 
             $order = P2POrder::query()->create([
                 'reference' => 'VN-'.strtoupper(Str::random(10)),
@@ -200,7 +201,7 @@ class P2POrderService
             if ($nextStatus === OrderStatus::EscrowFunded) {
                 $locked->escrow_funded_at = now();
             } elseif ($nextStatus === OrderStatus::AwaitingSettlementPayment) {
-                $paymentMinutes = (int) config('venance.p2p.payment_deadline_minutes', 30);
+                $paymentMinutes = max(1, PlatformSettingsCatalog::int('p2p_payment_deadline_minutes', (int) config('venance.p2p.payment_deadline_minutes', 30)));
                 $locked->payment_deadline_at = now()->addMinutes($paymentMinutes);
             } elseif ($nextStatus === OrderStatus::Completed) {
                 $locked->completed_at = now();

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api\V1\Wallet;
 
 use App\Domains\AdminAudit\Models\SystemSetting;
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\BalanceSync\Models\WalletBalanceSnapshot;
 use App\Domains\BalanceSync\Services\BalanceSyncService;
 use App\Domains\Ledger\ValueObjects\WeiAmount;
@@ -62,7 +63,7 @@ class LinkedWalletController extends Controller
 
         return response()->json([
             'wallets' => $wallets,
-            'poll_interval_seconds' => (int) config('venance.wallet.poll_interval_seconds', 30),
+            'poll_interval_seconds' => max(10, PlatformSettingsCatalog::int('wallet_poll_interval_seconds', (int) config('venance.wallet.poll_interval_seconds', 30))),
             'change_cooldown_hours' => SystemSetting::getInt(
                 'wallet_change_cooldown_hours',
                 (int) config('venance.wallet.change_cooldown_hours', 4),
@@ -131,8 +132,8 @@ class LinkedWalletController extends Controller
 
         return [
             'id' => $wallet->id,
-            'network' => $wallet->network?->name ?? (string) config('verychain.network_name', 'Verychain'),
-            'chain_id' => $wallet->network?->chain_id ?? (int) config('verychain.chain_id', 4613),
+            'network' => $wallet->network?->name ?? PlatformSettingsCatalog::string('verychain_network_name', (string) config('verychain.network_name', 'Verychain')),
+            'chain_id' => $wallet->network?->chain_id ?? PlatformSettingsCatalog::int('verychain_chain_id', (int) config('verychain.chain_id', 4613)),
             'address' => $wallet->address,
             'label' => $wallet->label,
             'is_primary' => $wallet->is_primary,

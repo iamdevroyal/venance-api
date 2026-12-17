@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\Escrow\Services;
 
+use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\BlockchainGateway\Contracts\BlockchainGatewayInterface;
 use App\Domains\Escrow\Models\EscrowWalletConfiguration;
 use App\Domains\Ledger\Models\LedgerAccount;
@@ -32,7 +33,7 @@ class EscrowReconciliationService
     public function reconcile(): array
     {
         $config = EscrowWalletConfiguration::query()->where('is_active', true)->first();
-        $escrowAddress = $config?->address ?? strtolower((string) config('venance.escrow.shared_address'));
+        $escrowAddress = PlatformSettingsCatalog::activeEscrowAddress() ?: ($config?->address ?? strtolower((string) config('venance.escrow.shared_address')));
 
         $onchain = $this->gateway->getNativeBalance($escrowAddress)->balance;
 
