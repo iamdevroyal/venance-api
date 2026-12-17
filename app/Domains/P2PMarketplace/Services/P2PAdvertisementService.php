@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Domains\P2PMarketplace\Services;
 
 use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
+use App\Domains\BlockchainGateway\Contracts\BlockchainGatewayInterface;
 use App\Domains\Ledger\ValueObjects\WeiAmount;
 use App\Domains\P2PMarketplace\Enums\AdSide;
 use App\Domains\P2PMarketplace\Models\P2PAdvertisement;
+use App\Domains\P2PMarketplace\Models\P2POrder;
 use App\Domains\PaymentVerification\Models\PaymentMethod;
 use App\Domains\PaymentVerification\Models\UserPayoutAccount;
 use App\Models\User;
@@ -15,6 +17,11 @@ use Illuminate\Validation\ValidationException;
 
 class P2PAdvertisementService
 {
+    public function __construct(
+        private readonly BlockchainGatewayInterface $gateway,
+    ) {
+    }
+
     public function create(
         User $maker,
         AdSide $side,
@@ -40,11 +47,14 @@ class P2PAdvertisementService
             throw ValidationException::withMessages(['max_order_wei' => ['Invalid advertisement min/max/total quantity bounds.']]);
         }
 
-        if ($side === AdSide::Sell) {
-            if (! $maker->activeWallet()->exists()) {
-                throw ValidationException::withMessages(['wallet' => ['VERY sellers must link a unique VeryChain wallet address first.']]);
-            }
+        $activeWallet = $maker->activeWallet()->first();
+        if ($activeWallet === null) {
+            throw ValidationException::withMessages([
+                'wallet' => ['Link an active VeryChain wallet address before posting any P2P advertisement.'],
+            ]);
+        }
 
+        if ($side === AdSide::Sell) {
             $payout = UserPayoutAccount::query()
                 ->where('id', $payoutAccountId)
                 ->where('user_id', $maker->id)
@@ -54,6 +64,44 @@ class P2PAdvertisementService
 
             if ($payout === null) {
                 throw ValidationException::withMessages(['payout_account_id' => ['VERY sellers must select a KYC-name-matched Nigerian payout bank account.']]);
+            }
+
+            try {
+                $balanceResult = $this->gateway->getNativeBalance($activeWallet->address);
+            } catch (\Throwable) {
+                throw ValidationException::withMessages([
+                    'total_quantity_wei' => ['Unable to verify your live VeryChain wallet balance right now. Please try again.'],
+                ]);
+            }
+
+            $reservedAdsWei = '0';
+            foreach (P2PAdvertisement::query()
+                ->where('user_id', $maker->id)
+                ->where('side', 'sell')
+                ->whereIn('status', ['active', 'paused'])
+                ->get(['available_quantity_wei']) as $existingAd) {
+                $reservedAdsWei = bcadd($reservedAdsWei, WeiAmount::fromWei($this->normalizeInt((string) $existingAd->available_quantity_wei))->toWei(), 0);
+            }
+
+            $reservedOrdersWei = '0';
+            foreach (P2POrder::query()
+                ->where('very_seller_id', $maker->id)
+                ->whereIn('status', ['created', 'awaiting_very_deposit'])
+                ->get(['base_very_amount_wei']) as $openOrder) {
+                $reservedOrdersWei = bcadd($reservedOrdersWei, WeiAmount::fromWei($this->normalizeInt((string) $openOrder->base_very_amount_wei))->toWei(), 0);
+            }
+
+            $totalReservedWei = bcadd($reservedAdsWei, $reservedOrdersWei, 0);
+            $requiredWei = bcadd($totalReservedWei, $total->toWei(), 0);
+            if (bccomp($requiredWei, $balanceResult->balance->toWei(), 0) > 0) {
+                $availableWei = bccomp($balanceResult->balance->toWei(), $totalReservedWei, 0) > 0
+                    ? bcsub($balanceResult->balance->toWei(), $totalReservedWei, 0)
+                    : '0';
+                $availFormatted = WeiAmount::fromWei($availableWei)->toVeryString();
+                $walletFormatted = $balanceResult->balance->toVeryString();
+                throw ValidationException::withMessages([
+                    'total_quantity_wei' => ["Insufficient linked VERY balance ({$walletFormatted} VERY on-chain; {$availFormatted} VERY unreserved after open sell ads and orders)."],
+                ]);
             }
         }
 
@@ -74,5 +122,14 @@ class P2PAdvertisementService
             'terms' => $terms,
             'status' => 'active',
         ]);
+    }
+
+    private function normalizeInt(string $value): string
+    {
+        if (str_contains($value, '.')) {
+            $value = explode('.', $value)[0];
+        }
+
+        return $value === '' ? '0' : $value;
     }
 }

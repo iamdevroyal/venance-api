@@ -621,7 +621,7 @@ class PlatformSettingsCatalog
                 'label' => 'Lending Min KYC Tier',
                 'value_type' => 'integer',
                 'is_secret' => false,
-                'default' => static fn (): string => (string) config('venance.lending.min_kyc_tier', 2),
+                'default' => static fn (): string => (string) config('venance.lending.min_kyc_tier', 1),
                 'description' => 'Minimum KYC tier required for Earn & Borrowing.',
             ],
             [
@@ -722,6 +722,15 @@ class PlatformSettingsCatalog
                 'is_secret' => false,
                 'default' => static fn (): string => (string) config('venance.lending.max_loan_ngn_kobo', 500000000),
                 'description' => 'Maximum loan disbursement principal in NGN kobo.',
+            ],
+            [
+                'key' => 'loans_fallback_rate_kobo_per_very',
+                'category' => 'lending',
+                'label' => 'Fallback Collateral Rate (kobo/VERY)',
+                'value_type' => 'integer',
+                'is_secret' => false,
+                'default' => static fn (): string => (string) config('venance.lending.fallback_rate_kobo_per_very', 0),
+                'description' => 'Admin fallback VERY/NGN valuation in kobo used when live 24h P2P volume has fewer than 3 valid trades or snapshot is stale (0 = disabled).',
             ],
 
             // --- System ---

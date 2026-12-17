@@ -41,7 +41,10 @@ class EarnLendingController extends Controller
                 'origination_fee_bps' => $settings['origination_fee_bps'],
                 'liquidation_penalty_bps' => $settings['liquidation_penalty_bps'],
                 'cure_period_hours' => $settings['cure_period_hours'],
+                'min_loan_ngn_kobo' => $settings['min_loan_ngn_kobo'],
+                'max_loan_ngn_kobo' => $settings['max_loan_ngn_kobo'],
             ],
+            'valuation' => $this->loans->getValuationSummary((int) $settings['stale_price_ttl_minutes']),
             'pools' => $this->earn->listPools(),
         ]);
     }

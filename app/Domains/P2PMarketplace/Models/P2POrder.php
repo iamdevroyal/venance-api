@@ -107,4 +107,24 @@ class P2POrder extends Model
     {
         return $this->hasOne(EscrowRelease::class, 'order_id');
     }
+
+    public function resolveRouteBinding(mixed $value, $field = null): ?self
+    {
+        $clean = trim((string) $value);
+        if ($clean === '') {
+            return null;
+        }
+
+        if (ctype_digit($clean)) {
+            return static::query()->where('id', (int) $clean)->first();
+        }
+
+        if (! preg_match('/^VN-[A-Z0-9_-]{4,32}$/i', $clean)) {
+            return null;
+        }
+
+        return static::query()
+            ->whereRaw('UPPER(reference) = ?', [strtoupper($clean)])
+            ->first();
+    }
 }

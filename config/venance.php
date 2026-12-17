@@ -85,7 +85,7 @@ return [
         'loans_enabled' => filter_var(env('LOANS_ENABLED', false), FILTER_VALIDATE_BOOL),
         'earn_pool_address' => strtolower((string) env('EARN_POOL_ADDRESS', '0x000000000000000000000000000000000000ea01')),
         'collateral_vault_address' => strtolower((string) env('COLLATERAL_VAULT_ADDRESS', '0x000000000000000000000000000000000000c011')),
-        'min_kyc_tier' => (int) env('LENDING_MIN_KYC_TIER', 2),
+        'min_kyc_tier' => (int) env('LENDING_MIN_KYC_TIER', 1),
         'initial_ltv_bps' => (int) env('LOANS_INITIAL_LTV_BPS', 5000),
         'margin_call_ltv_bps' => (int) env('LOANS_MARGIN_CALL_LTV_BPS', 6500),
         'liquidation_ltv_bps' => (int) env('LOANS_LIQUIDATION_LTV_BPS', 7500),
@@ -97,6 +97,7 @@ return [
         'earn_platform_fee_bps' => (int) env('EARN_PLATFORM_FEE_BPS', 1000),
         'min_loan_ngn_kobo' => (int) env('LOANS_MIN_NGN_KOBO', 500000), // 5,000 NGN
         'max_loan_ngn_kobo' => (int) env('LOANS_MAX_NGN_KOBO', 500000000), // 5,000,000 NGN
+        'fallback_rate_kobo_per_very' => (int) env('LOANS_FALLBACK_RATE_KOBO_PER_VERY', 0),
     ],
 
     'emergency_pause' => filter_var(env('VENANCE_EMERGENCY_PAUSE', false), FILTER_VALIDATE_BOOL),

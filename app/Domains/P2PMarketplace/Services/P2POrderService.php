@@ -89,6 +89,17 @@ class P2POrderService
                 ]);
             }
 
+            $buyerWalletExists = UserWalletAddress::query()
+                ->where('user_id', $veryBuyerId)
+                ->where('is_active', true)
+                ->exists();
+
+            if (! $buyerWalletExists) {
+                throw ValidationException::withMessages([
+                    'wallet' => ['Both VERY buyer and VERY seller must have an active linked VeryChain wallet address before opening a P2P order.'],
+                ]);
+            }
+
             $payoutId = $lockedAd->side === AdSide::Sell ? $lockedAd->payout_account_id : $takerPayoutAccountId;
             $payoutAccount = UserPayoutAccount::query()
                 ->where('id', $payoutId)

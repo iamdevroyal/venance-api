@@ -34,6 +34,8 @@ class Loan extends Model
         'valuation_rate_kobo_per_very',
         'last_valuated_at',
         'status',
+        'disbursement_status',
+        'disbursement_reference',
         'terms_version',
         'consent_accepted_at',
         'disbursed_at',

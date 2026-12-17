@@ -31,7 +31,7 @@ class LendingConfigService
         return [
             'earn_enabled' => SystemSetting::getBool('earn_enabled', (bool) config('venance.lending.earn_enabled', false)),
             'loans_enabled' => SystemSetting::getBool('loans_enabled', (bool) config('venance.lending.loans_enabled', false)),
-            'min_kyc_tier' => $this->getInt('lending_min_kyc_tier', (int) config('venance.lending.min_kyc_tier', 2)),
+            'min_kyc_tier' => $this->getInt('lending_min_kyc_tier', (int) config('venance.lending.min_kyc_tier', 1)),
             'initial_ltv_bps' => $this->getInt('loans_initial_ltv_bps', (int) config('venance.lending.initial_ltv_bps', 5000)),
             'margin_call_ltv_bps' => $this->getInt('loans_margin_call_ltv_bps', (int) config('venance.lending.margin_call_ltv_bps', 6500)),
             'liquidation_ltv_bps' => $this->getInt('loans_liquidation_ltv_bps', (int) config('venance.lending.liquidation_ltv_bps', 7500)),
@@ -43,6 +43,7 @@ class LendingConfigService
             'earn_platform_fee_bps' => $this->getInt('earn_platform_fee_bps', (int) config('venance.lending.earn_platform_fee_bps', 1000)),
             'min_loan_ngn_kobo' => $this->getInt('loans_min_ngn_kobo', (int) config('venance.lending.min_loan_ngn_kobo', 500000)),
             'max_loan_ngn_kobo' => $this->getInt('loans_max_ngn_kobo', (int) config('venance.lending.max_loan_ngn_kobo', 500000000)),
+            'fallback_rate_kobo_per_very' => $this->getInt('loans_fallback_rate_kobo_per_very', (int) config('venance.lending.fallback_rate_kobo_per_very', 0)),
             'custody_segregation' => [
                 'p2p_escrow_address' => $p2pEscrowAddress,
                 'earn_pool_address' => $earnAddress,
@@ -86,6 +87,14 @@ class LendingConfigService
             ]);
         }
 
+        $nextMinLoan = (int) ($updates['min_loan_ngn_kobo'] ?? $before['min_loan_ngn_kobo']);
+        $nextMaxLoan = (int) ($updates['max_loan_ngn_kobo'] ?? $before['max_loan_ngn_kobo']);
+        if ($nextMinLoan <= 0 || $nextMaxLoan < $nextMinLoan) {
+            throw ValidationException::withMessages([
+                'min_loan_ngn_kobo' => ['Loan limits must satisfy 0 < min_loan_ngn_kobo <= max_loan_ngn_kobo.'],
+            ]);
+        }
+
         $mapping = [
             'earn_enabled' => ['key' => 'earn_enabled', 'type' => 'boolean'],
             'loans_enabled' => ['key' => 'loans_enabled', 'type' => 'boolean'],
@@ -99,6 +108,9 @@ class LendingConfigService
             'cure_period_hours' => ['key' => 'loans_cure_period_hours', 'type' => 'integer'],
             'stale_price_ttl_minutes' => ['key' => 'loans_stale_price_ttl_minutes', 'type' => 'integer'],
             'earn_platform_fee_bps' => ['key' => 'earn_platform_fee_bps', 'type' => 'integer'],
+            'min_loan_ngn_kobo' => ['key' => 'loans_min_ngn_kobo', 'type' => 'integer'],
+            'max_loan_ngn_kobo' => ['key' => 'loans_max_ngn_kobo', 'type' => 'integer'],
+            'fallback_rate_kobo_per_very' => ['key' => 'loans_fallback_rate_kobo_per_very', 'type' => 'integer'],
         ];
 
         return DB::transaction(function () use ($updates, $mapping, $staff, $reason, $request, $before): array {
@@ -120,6 +132,12 @@ class LendingConfigService
                         'updated_by_staff_id' => $staff->id,
                     ],
                 );
+            }
+
+            if (array_key_exists('earn_platform_fee_bps', $updates)) {
+                \App\Domains\EarnLending\Models\LendingPool::query()->update([
+                    'platform_fee_bps' => (int) $updates['earn_platform_fee_bps'],
+                ]);
             }
 
             $after = $this->current();

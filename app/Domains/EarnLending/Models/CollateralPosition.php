@@ -24,6 +24,7 @@ class CollateralPosition extends Model
         'expected_deposit_wei',
         'open_expected_deposit_lock',
         'deposit_tx_hash',
+        'release_tx_hash',
         'locked_very_wei',
         'released_very_wei',
         'liquidated_very_wei',

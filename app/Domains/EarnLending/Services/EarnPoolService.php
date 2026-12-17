@@ -5,20 +5,24 @@ declare(strict_types=1);
 namespace App\Domains\EarnLending\Services;
 
 use App\Domains\AdminAudit\Models\SystemSetting;
+use App\Domains\AdminAudit\Services\AdminAuditService;
 use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\BlockchainGateway\Contracts\BlockchainGatewayInterface;
 use App\Domains\EarnLending\Models\CollateralPosition;
 use App\Domains\EarnLending\Models\LendingPool;
 use App\Domains\EarnLending\Models\LendingPosition;
 use App\Domains\Escrow\Models\EscrowDeposit;
+use App\Domains\IdentityAccess\Models\StaffUser;
 use App\Domains\Ledger\DTOs\LedgerPostingLine;
 use App\Domains\Ledger\Enums\AssetCode;
 use App\Domains\Ledger\Enums\EntryDirection;
+use App\Domains\Ledger\Models\LedgerAccount;
 use App\Domains\Ledger\Services\LedgerService;
 use App\Domains\P2PMarketplace\Models\P2POrder;
 use App\Domains\RiskCompliance\Models\RiskAlert;
 use App\Domains\Store\Models\StoreOrder;
 use App\Models\User;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -59,15 +63,19 @@ class EarnPoolService
                     'product_terms_version' => $pool->product_terms_version,
                     'risk_disclosure_summary' => $pool->risk_disclosure_summary,
                     'yield_model' => $pool->yield_model,
+                    'base_apr_bps' => $pool->base_apr_bps,
+                    'utilization_multiplier_bps' => $pool->utilization_multiplier_bps,
                     'utilization_bps' => $utilBps,
                     'current_indicative_apr_bps' => $indicativeAprBps,
                     'platform_fee_bps' => $pool->platform_fee_bps,
                     'capacity_wei' => $this->normalizeInt((string) $pool->capacity_wei),
                     'total_supplied_wei' => $supplied,
                     'total_borrowed_wei' => $borrowed,
+                    'accrued_yield_wei' => $this->normalizeInt((string) $pool->accrued_yield_wei),
                     'min_deposit_wei' => $this->normalizeInt((string) $pool->min_deposit_wei),
                     'max_user_concentration_bps' => $pool->max_user_concentration_bps,
                     'lockup_days' => $pool->lockup_days,
+                    'is_active' => (bool) $pool->is_active,
                 ];
             })
             ->all();
@@ -336,13 +344,327 @@ class EarnPoolService
             $lockedPool->save();
 
             $lockedPos->withdrawn_wei = $totalPayout;
-            $lockedPos->status = 'withdrawn';
+            $lockedPos->status = 'payout_pending';
             $lockedPos->withdrawal_requested_at = $lockedPos->withdrawal_requested_at ?? now();
-            $lockedPos->withdrawn_at = now();
             $lockedPos->withdrawal_journal_id = $journal->id;
             $lockedPos->save();
 
             return $lockedPos->load('pool');
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $updates
+     */
+    public function updatePool(
+        LendingPool $pool,
+        array $updates,
+        StaffUser $staff,
+        string $reason,
+        ?Request $request = null,
+    ): LendingPool {
+        return DB::transaction(function () use ($pool, $updates, $staff, $reason, $request): LendingPool {
+            /** @var LendingPool $locked */
+            $locked = LendingPool::query()->whereKey($pool->id)->lockForUpdate()->firstOrFail();
+            $before = $locked->toArray();
+
+            foreach ([
+                'base_apr_bps',
+                'utilization_multiplier_bps',
+                'platform_fee_bps',
+                'capacity_wei',
+                'min_deposit_wei',
+                'max_user_concentration_bps',
+                'lockup_days',
+                'is_active',
+            ] as $field) {
+                if (array_key_exists($field, $updates)) {
+                    $locked->{$field} = $updates[$field];
+                }
+            }
+            $locked->save();
+
+            if (array_key_exists('platform_fee_bps', $updates)) {
+                SystemSetting::query()->updateOrCreate(
+                    ['key' => 'earn_platform_fee_bps'],
+                    [
+                        'value' => (string) $updates['platform_fee_bps'],
+                        'value_type' => 'integer',
+                        'updated_by_staff_id' => $staff->id,
+                    ],
+                );
+            }
+
+            app(AdminAuditService::class)->record(
+                actorType: StaffUser::class,
+                actorId: (int) $staff->id,
+                action: 'earn.pool_updated',
+                targetType: LendingPool::class,
+                targetId: $locked->id,
+                reason: $reason,
+                beforeState: $before,
+                afterState: $locked->fresh()->toArray(),
+                request: $request,
+            );
+
+            return $locked->fresh();
+        });
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function adjustTreasuryYieldReserve(
+        string $operation,
+        string $amountWei,
+        StaffUser $staff,
+        string $reason,
+        string $idempotencyKey,
+        ?Request $request = null,
+    ): array {
+        $cleanWei = $this->normalizeInt($amountWei);
+        if (! in_array($operation, ['deposit', 'withdraw'], true) || bccomp($cleanWei, '0', 0) <= 0) {
+            throw ValidationException::withMessages(['amount_wei' => ['Specify positive amount_wei for Earn treasury reserve.']]);
+        }
+
+        return DB::transaction(function () use ($operation, $cleanWei, $staff, $reason, $idempotencyKey, $request): array {
+            $acct = LedgerAccount::query()->where('code', 'earn_yield_reserve_very')->lockForUpdate()->firstOrFail();
+            $beforeBal = $this->normalizeInt((string) $acct->balance_base_units);
+
+            if ($operation === 'withdraw' && bccomp($beforeBal, $cleanWei, 0) < 0) {
+                throw ValidationException::withMessages(['amount_wei' => ['Insufficient Earn treasury yield reserve balance for withdrawal.']]);
+            }
+
+            $lines = $operation === 'deposit'
+                ? [
+                    new LedgerPostingLine('earn_pool_asset_very', EntryDirection::Debit, AssetCode::VERY, $cleanWei),
+                    new LedgerPostingLine('earn_yield_reserve_very', EntryDirection::Credit, AssetCode::VERY, $cleanWei),
+                ]
+                : [
+                    new LedgerPostingLine('earn_yield_reserve_very', EntryDirection::Debit, AssetCode::VERY, $cleanWei),
+                    new LedgerPostingLine('earn_pool_asset_very', EntryDirection::Credit, AssetCode::VERY, $cleanWei),
+                ];
+
+            $journal = $this->ledger->postJournal(
+                idempotencyKey: "earn_treasury_reserve:{$operation}:{$idempotencyKey}",
+                description: "Earn treasury yield reserve {$operation}: {$reason}",
+                lines: $lines,
+                referenceType: LedgerAccount::class,
+                referenceId: (string) $acct->id,
+                postedByType: StaffUser::class,
+                postedById: (int) $staff->id,
+            );
+
+            $afterBal = $this->normalizeInt((string) $acct->fresh()->balance_base_units);
+
+            app(AdminAuditService::class)->record(
+                actorType: StaffUser::class,
+                actorId: (int) $staff->id,
+                action: "earn.treasury_reserve_{$operation}",
+                targetType: LedgerAccount::class,
+                targetId: 'earn_yield_reserve_very',
+                reason: $reason,
+                beforeState: ['balance_wei' => $beforeBal],
+                afterState: ['balance_wei' => $afterBal, 'journal_id' => $journal->id],
+                request: $request,
+            );
+
+            return [
+                'account_code' => 'earn_yield_reserve_very',
+                'balance_wei' => $afterBal,
+                'journal_id' => $journal->id,
+            ];
+        });
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function accrueDailyTreasuryYield(?int $staffId = null, ?string $dateKey = null): array
+    {
+        $dayKey = $dateKey ?: now()->utc()->toDateString();
+        $positions = LendingPosition::query()->where('status', 'active')->orderBy('id')->get();
+        $credited = 0;
+        $skipped = 0;
+        $insufficientReserve = false;
+
+        foreach ($positions as $pos) {
+            $principal = $this->normalizeInt((string) $pos->principal_wei);
+            if (bccomp($principal, '0', 0) <= 0) {
+                $skipped++;
+                continue;
+            }
+
+            $idempKey = "earn_daily_yield:{$dayKey}:{$pos->id}";
+            $outcome = DB::transaction(function () use ($pos, $principal, $dayKey, $idempKey, $staffId): string {
+                /** @var LendingPosition|null $lockedPos */
+                $lockedPos = LendingPosition::query()->whereKey($pos->id)->lockForUpdate()->first();
+                if ($lockedPos === null || $lockedPos->status !== 'active') {
+                    return 'skip';
+                }
+
+                /** @var LendingPool|null $pool */
+                $pool = LendingPool::query()->whereKey($lockedPos->pool_id)->first();
+                if ($pool === null) {
+                    return 'skip';
+                }
+
+                if (\App\Domains\Ledger\Models\LedgerJournal::query()->where('idempotency_key', $idempKey)->exists()) {
+                    return 'skip';
+                }
+
+                $supplied = $this->normalizeInt((string) $pool->total_supplied_wei);
+                $borrowed = $this->normalizeInt((string) $pool->total_borrowed_wei);
+                $utilBps = bccomp($supplied, '0', 0) > 0
+                    ? (int) bcdiv(bcmul($borrowed, '10000', 0), $supplied, 0)
+                    : 0;
+                $indicativeAprBps = $pool->base_apr_bps + (int) round(($utilBps / 10000) * $pool->utilization_multiplier_bps);
+                if ($indicativeAprBps <= 0) {
+                    return 'skip';
+                }
+
+                $annualGross = bcdiv(bcmul($principal, (string) $indicativeAprBps, 0), '10000', 0);
+                $grossWei = bcdiv($annualGross, '365', 0);
+                if (bccomp($grossWei, '0', 0) <= 0) {
+                    return 'skip';
+                }
+
+                $feeBpsRow = SystemSetting::query()->where('key', 'earn_platform_fee_bps')->first();
+                $feeBps = max(0, min(5000, $feeBpsRow && is_numeric($feeBpsRow->value) ? (int) $feeBpsRow->value : (int) $pool->platform_fee_bps));
+                $feeWei = bcdiv(bcmul($grossWei, (string) $feeBps, 0), '10000', 0);
+                $netWei = bcsub($grossWei, $feeWei, 0);
+
+                $reserve = LedgerAccount::query()->where('code', 'earn_yield_reserve_very')->lockForUpdate()->firstOrFail();
+                if (bccomp($this->normalizeInt((string) $reserve->balance_base_units), $grossWei, 0) < 0) {
+                    return 'insufficient';
+                }
+
+                $lines = [
+                    new LedgerPostingLine('earn_yield_reserve_very', EntryDirection::Debit, AssetCode::VERY, $grossWei),
+                ];
+                if (bccomp($netWei, '0', 0) > 0) {
+                    $lines[] = new LedgerPostingLine('earn_user_yield_payable', EntryDirection::Credit, AssetCode::VERY, $netWei);
+                }
+                if (bccomp($feeWei, '0', 0) > 0) {
+                    $lines[] = new LedgerPostingLine('earn_fee_revenue_very', EntryDirection::Credit, AssetCode::VERY, $feeWei);
+                }
+
+                $this->ledger->postJournal(
+                    idempotencyKey: $idempKey,
+                    description: "Daily Earn yield accrual ({$dayKey}) for position #{$lockedPos->id}",
+                    lines: $lines,
+                    referenceType: LendingPosition::class,
+                    referenceId: (string) $lockedPos->id,
+                    postedByType: $staffId ? StaffUser::class : 'System',
+                    postedById: $staffId,
+                );
+
+                $lockedPos->accrued_yield_wei = bcadd($this->normalizeInt((string) $lockedPos->accrued_yield_wei), $netWei, 0);
+                $lockedPos->save();
+
+                LendingPool::query()->whereKey($pool->id)->update([
+                    'accrued_yield_wei' => bcadd($this->normalizeInt((string) $pool->accrued_yield_wei), $netWei, 0),
+                ]);
+
+                return 'credited';
+            });
+
+            if ($outcome === 'credited') {
+                $credited++;
+            } elseif ($outcome === 'insufficient') {
+                $insufficientReserve = true;
+                $skipped++;
+            } else {
+                $skipped++;
+            }
+        }
+
+        if ($insufficientReserve) {
+            RiskAlert::query()->create([
+                'alert_type' => 'earn_treasury_yield_reserve_low',
+                'severity' => 'high',
+                'status' => 'open',
+                'details' => ['date' => $dayKey, 'credited' => $credited, 'skipped' => $skipped],
+            ]);
+        }
+
+        return ['date' => $dayKey, 'credited' => $credited, 'skipped' => $skipped, 'insufficient_reserve' => $insufficientReserve];
+    }
+
+    public function manualSettleWithdrawal(
+        LendingPosition $position,
+        string $rawTxHash,
+        StaffUser $staff,
+        string $reason,
+        ?Request $request = null,
+    ): LendingPosition {
+        $txHash = strtolower(trim($rawTxHash));
+        if (! preg_match('/^0x[0-9a-f]{64}$/', $txHash)) {
+            throw ValidationException::withMessages(['tx_hash' => ['Provide a valid 66-character VeryChain tx hash (0x...).']]);
+        }
+
+        if ($position->status === 'withdrawn' && $position->withdrawal_tx_hash === $txHash) {
+            return $position->load('pool');
+        }
+
+        if ($position->status !== 'payout_pending') {
+            throw ValidationException::withMessages(['position' => ["Position status {$position->status} is not awaiting manual Earn payout settlement."]]);
+        }
+
+        if ($this->isTxHashUsedElsewhere($txHash, 'lending_position', $position->id)) {
+            throw ValidationException::withMessages(['tx_hash' => ['This transaction hash is already allocated elsewhere.']]);
+        }
+
+        $earnPoolAddress = $this->config->current()['custody_segregation']['earn_pool_address'];
+        $expectedWei = $this->normalizeInt((string) $position->withdrawn_wei);
+        $chainTx = $this->gateway->getTransactionDetails($txHash);
+        if ($chainTx === null) {
+            throw ValidationException::withMessages(['tx_hash' => ['Payout transaction not yet found on VeryChain RPC.']]);
+        }
+
+        $requiredChainId = PlatformSettingsCatalog::int('verychain_chain_id', (int) config('venance.verychain.chain_id', 4613));
+        if ($chainTx->chainId !== $requiredChainId || ! $chainTx->receiptSucceeded) {
+            throw ValidationException::withMessages(['tx_hash' => ['Payout transaction failed or does not match VeryChain Chain ID 4613.']]);
+        }
+        if (strtolower($chainTx->fromAddress) !== strtolower($earnPoolAddress)) {
+            throw ValidationException::withMessages(['tx_hash' => ['Payout must originate from the segregated EARN_POOL_ADDRESS.']]);
+        }
+        if (strtolower($chainTx->toAddress ?? '') !== strtolower($position->sender_linked_address)) {
+            throw ValidationException::withMessages(['tx_hash' => ['Payout destination does not match customer linked wallet.']]);
+        }
+        if ($chainTx->value->toWei() !== $expectedWei) {
+            throw ValidationException::withMessages(['tx_hash' => ["Payout amount mismatch: expected exact {$expectedWei} wei."]]);
+        }
+        $requiredConfs = max(1, PlatformSettingsCatalog::int('verychain_confirmations_required', (int) config('venance.verychain.confirmations_required', 12)));
+        if ($chainTx->confirmations < $requiredConfs) {
+            throw ValidationException::withMessages(['tx_hash' => ["Transaction needs {$requiredConfs} confirmations (currently {$chainTx->confirmations})."]]);
+        }
+
+        return DB::transaction(function () use ($position, $txHash, $expectedWei, $staff, $reason, $request): LendingPosition {
+            /** @var LendingPosition $locked */
+            $locked = LendingPosition::query()->whereKey($position->id)->lockForUpdate()->firstOrFail();
+            if ($locked->status !== 'payout_pending') {
+                throw ValidationException::withMessages(['position' => ['Earn withdrawal is no longer awaiting settlement.']]);
+            }
+
+            $locked->withdrawal_tx_hash = $txHash;
+            $locked->status = 'withdrawn';
+            $locked->withdrawn_at = now();
+            $locked->save();
+
+            app(AdminAuditService::class)->record(
+                actorType: StaffUser::class,
+                actorId: (int) $staff->id,
+                action: 'earn.withdrawal_settled',
+                targetType: LendingPosition::class,
+                targetId: $locked->id,
+                reason: $reason,
+                beforeState: ['status' => 'payout_pending'],
+                afterState: ['status' => 'withdrawn', 'withdrawal_tx_hash' => $txHash, 'withdrawn_wei' => $expectedWei],
+                request: $request,
+            );
+
+            return $locked->load('pool');
         });
     }
 
@@ -375,10 +697,10 @@ class EarnPoolService
         if (StoreOrder::query()->where('deposit_tx_hash', $txHash)->exists()) {
             return true;
         }
-        if (LendingPosition::query()->where('deposit_tx_hash', $txHash)->when($currentTable === 'lending_position', fn ($q) => $q->where('id', '!=', $currentId))->exists()) {
+        if (LendingPosition::query()->where(fn ($q) => $q->where('deposit_tx_hash', $txHash)->orWhere('withdrawal_tx_hash', $txHash))->when($currentTable === 'lending_position', fn ($q) => $q->where('id', '!=', $currentId))->exists()) {
             return true;
         }
-        if (CollateralPosition::query()->where('deposit_tx_hash', $txHash)->when($currentTable === 'collateral_position', fn ($q) => $q->where('id', '!=', $currentId))->exists()) {
+        if (CollateralPosition::query()->where(fn ($q) => $q->where('deposit_tx_hash', $txHash)->orWhere('release_tx_hash', $txHash))->when($currentTable === 'collateral_position', fn ($q) => $q->where('id', '!=', $currentId))->exists()) {
             return true;
         }
 

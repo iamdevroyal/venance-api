@@ -23,6 +23,7 @@ class LendingPosition extends Model
         'expected_deposit_wei',
         'open_expected_deposit_lock',
         'deposit_tx_hash',
+        'withdrawal_tx_hash',
         'principal_wei',
         'accrued_yield_wei',
         'withdrawn_wei',

@@ -242,6 +242,26 @@ Route::prefix('v1')->group(function (): void {
                 ->middleware('staff.role:finance_operator,risk_officer,admin,super_admin');
             Route::post('lending/reconcile-onchain', [LendingAdminController::class, 'reconcileOnchain'])
                 ->middleware('staff.role:finance_operator,risk_officer,admin,super_admin');
+            Route::get('lending/pools', [LendingAdminController::class, 'pools'])
+                ->middleware('staff.role:finance_operator,risk_officer,admin,super_admin');
+            Route::patch('lending/pools/{pool}', [LendingAdminController::class, 'updatePool'])
+                ->middleware('staff.role:admin,super_admin');
+            Route::post('lending/earn/reserve/adjust', [LendingAdminController::class, 'adjustEarnReserve'])
+                ->middleware('staff.role:finance_operator,admin,super_admin');
+            Route::post('lending/earn/accrue', [LendingAdminController::class, 'accrueEarnYield'])
+                ->middleware('staff.role:finance_operator,admin,super_admin');
+            Route::get('lending/earn-withdrawals', [LendingAdminController::class, 'earnWithdrawals'])
+                ->middleware('staff.role:finance_operator,risk_officer,admin,super_admin');
+            Route::post('lending/earn-withdrawals/{position}/manual-settle', [LendingAdminController::class, 'manualSettleEarnWithdrawal'])
+                ->middleware('staff.role:finance_operator,admin,super_admin');
+            Route::get('lending/disbursements', [LendingAdminController::class, 'disbursements'])
+                ->middleware('staff.role:finance_operator,risk_officer,admin,super_admin');
+            Route::post('lending/loans/{loan}/confirm-disbursement', [LendingAdminController::class, 'confirmDisbursement'])
+                ->middleware('staff.role:finance_operator,admin,super_admin');
+            Route::get('lending/collateral-releases', [LendingAdminController::class, 'collateralReleases'])
+                ->middleware('staff.role:finance_operator,risk_officer,admin,super_admin');
+            Route::post('lending/collateral/{position}/manual-settle', [LendingAdminController::class, 'manualSettleCollateralRelease'])
+                ->middleware('staff.role:finance_operator,admin,super_admin');
         });
     });
 });

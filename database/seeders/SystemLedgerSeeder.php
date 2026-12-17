@@ -201,6 +201,12 @@ class SystemLedgerSeeder extends Seeder
                 'normal_balance' => EntryDirection::Credit,
             ],
             [
+                'code' => 'earn_yield_reserve_very',
+                'name' => 'Earn Treasury Yield Reserve Budget (VERY)',
+                'asset_code' => AssetCode::VERY,
+                'normal_balance' => EntryDirection::Credit,
+            ],
+            [
                 'code' => 'collateral_vault_asset_very',
                 'name' => 'Segregated Loan Collateral Vault Asset (VERY)',
                 'asset_code' => AssetCode::VERY,

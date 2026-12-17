@@ -301,6 +301,7 @@ class CollateralLoanService
 
             $lockedLoan->fee_ngn_kobo = $feeKobo;
             $lockedLoan->status = 'active';
+            $lockedLoan->disbursement_status = 'awaiting_manual_disbursement';
             $lockedLoan->disbursed_at = $now;
             $lockedLoan->due_at = $now->copy()->addDays($lockedLoan->term_days);
             $lockedLoan->disbursement_journal_id = $journal->id;
@@ -309,14 +310,31 @@ class CollateralLoanService
             if (strtolower(PlatformSettingsCatalog::string('payment_gateway_driver', (string) config('venance.payment.gateway_driver', 'sandbox'))) === 'paystack') {
                 /** @var UserPayoutAccount $payout */
                 $payout = UserPayoutAccount::query()->findOrFail($lockedLoan->payout_account_id);
-                $this->paymentGateway->sendNgnPayout(
-                    bankCode: $payout->bank_code,
-                    accountNumber: $payout->account_number,
-                    accountName: $payout->account_name,
-                    amountKobo: (int) $netDisbursementKobo,
-                    reference: 'lon_'.strtolower($lockedLoan->reference),
-                    reason: "Venance Collateral Loan {$lockedLoan->reference}",
-                );
+                try {
+                    $transfer = $this->paymentGateway->sendNgnPayout(
+                        bankCode: $payout->bank_code,
+                        accountNumber: $payout->account_number,
+                        accountName: $payout->account_name,
+                        amountKobo: (int) $netDisbursementKobo,
+                        reference: 'lon_'.strtolower($lockedLoan->reference),
+                        reason: "Venance Collateral Loan {$lockedLoan->reference}",
+                    );
+                    $lockedLoan->disbursement_status = 'paid';
+                    $lockedLoan->disbursement_reference = (string) ($transfer->transferCode ?: $transfer->reference);
+                    $lockedLoan->save();
+                } catch (\Throwable $e) {
+                    RiskAlert::query()->create([
+                        'user_id' => $lockedLoan->user_id,
+                        'alert_type' => 'loan_paystack_disbursement_failed',
+                        'severity' => 'high',
+                        'status' => 'open',
+                        'details' => [
+                            'loan_id' => $lockedLoan->id,
+                            'reference' => $lockedLoan->reference,
+                            'error' => $e->getMessage(),
+                        ],
+                    ]);
+                }
             }
 
             return $lockedLoan->load(['collateralPosition', 'repayments']);
@@ -490,8 +508,8 @@ class CollateralLoanService
 
                 $lockedCol->released_very_wei = $lockedCol->locked_very_wei;
                 $lockedCol->locked_very_wei = '0';
-                $lockedCol->status = 'released';
-                $lockedCol->released_at = now();
+                $lockedCol->status = 'payout_pending';
+                $lockedCol->released_at = null;
                 $lockedCol->save();
             } else {
                 $lockedWei = $this->normalizeInt((string) $lockedCol->locked_very_wei);
@@ -714,8 +732,8 @@ class CollateralLoanService
             $lockedCol->liquidated_very_wei = $liquidatedWei;
             $lockedCol->released_very_wei = $surplusWei;
             $lockedCol->locked_very_wei = '0';
-            $lockedCol->status = 'liquidated';
-            $lockedCol->released_at = bccomp($surplusWei, '0', 0) > 0 ? now() : null;
+            $lockedCol->status = bccomp($surplusWei, '0', 0) > 0 ? 'payout_pending' : 'liquidated';
+            $lockedCol->released_at = null;
             $lockedCol->save();
 
             $lockedLoan->repaid_ngn_kobo += ($principalSettled + $interestSettled);
@@ -829,6 +847,9 @@ class CollateralLoanService
         $codes = [
             'earn_pool_asset_very',
             'earn_user_principal_liability',
+            'earn_yield_reserve_very',
+            'earn_user_yield_payable',
+            'earn_fee_revenue_very',
             'collateral_vault_asset_very',
             'collateral_user_liability_very',
             'lending_capital_ngn',
@@ -867,6 +888,9 @@ class CollateralLoanService
             'balances' => [
                 'earn_pool_asset_very_wei' => $bal('earn_pool_asset_very'),
                 'earn_user_principal_liability_wei' => $bal('earn_user_principal_liability'),
+                'earn_yield_reserve_very_wei' => $bal('earn_yield_reserve_very'),
+                'earn_user_yield_payable_wei' => $bal('earn_user_yield_payable'),
+                'earn_fee_revenue_very_wei' => $bal('earn_fee_revenue_very'),
                 'collateral_vault_asset_very_wei' => $bal('collateral_vault_asset_very'),
                 'collateral_user_liability_very_wei' => $bal('collateral_user_liability_very'),
                 'lending_capital_ngn_kobo' => $bal('lending_capital_ngn'),
@@ -1013,26 +1037,182 @@ class CollateralLoanService
         return (int) bcdiv(bcmul($annualInterest, (string) $daysElapsed, 0), '365', 0);
     }
 
-    private function resolveFreshMarketRateOrFail(int $stalePriceTtlMinutes): int
+    public function confirmLoanDisbursement(
+        Loan $loan,
+        string $bankReference,
+        StaffUser $staff,
+        string $reason,
+        ?Request $request = null,
+    ): Loan {
+        $cleanRef = trim($bankReference);
+        if ($cleanRef === '') {
+            throw ValidationException::withMessages(['disbursement_reference' => ['Provide the bank transfer reference.']]);
+        }
+
+        return DB::transaction(function () use ($loan, $cleanRef, $staff, $reason, $request): Loan {
+            /** @var Loan $locked */
+            $locked = Loan::query()->whereKey($loan->id)->lockForUpdate()->firstOrFail();
+            if ($locked->disbursement_status === 'paid') {
+                return $locked->load(['collateralPosition', 'repayments']);
+            }
+            if (! in_array($locked->status, ['active', 'margin_call'], true)) {
+                throw ValidationException::withMessages(['loan' => ["Loan status {$locked->status} cannot confirm NGN disbursement."]]);
+            }
+
+            $beforeStatus = $locked->disbursement_status;
+            $locked->disbursement_status = 'paid';
+            $locked->disbursement_reference = $cleanRef;
+            $locked->save();
+
+            $this->audit->record(
+                actorType: StaffUser::class,
+                actorId: (int) $staff->id,
+                action: 'loan.disbursement_confirmed',
+                targetType: Loan::class,
+                targetId: $locked->id,
+                reason: $reason,
+                beforeState: ['disbursement_status' => $beforeStatus],
+                afterState: ['disbursement_status' => 'paid', 'disbursement_reference' => $cleanRef],
+                request: $request,
+            );
+
+            return $locked->load(['collateralPosition', 'repayments']);
+        });
+    }
+
+    public function manualSettleCollateralRelease(
+        CollateralPosition $position,
+        string $rawTxHash,
+        StaffUser $staff,
+        string $reason,
+        ?Request $request = null,
+    ): CollateralPosition {
+        $txHash = strtolower(trim($rawTxHash));
+        if (! preg_match('/^0x[0-9a-f]{64}$/', $txHash)) {
+            throw ValidationException::withMessages(['tx_hash' => ['Provide a valid 66-character VeryChain tx hash (0x...).']]);
+        }
+
+        if ($position->status === 'released' && $position->release_tx_hash === $txHash) {
+            return $position;
+        }
+        if ($position->status !== 'payout_pending') {
+            throw ValidationException::withMessages(['collateral' => ["Collateral status {$position->status} is not awaiting manual release settlement."]]);
+        }
+        if ($this->isTxHashUsedElsewhere($txHash, 'collateral_position', $position->id)) {
+            throw ValidationException::withMessages(['tx_hash' => ['This transaction hash is already allocated elsewhere.']]);
+        }
+
+        $vaultAddress = $this->config->current()['custody_segregation']['collateral_vault_address'];
+        $expectedWei = $this->normalizeInt((string) $position->released_very_wei);
+        if (bccomp($expectedWei, '0', 0) <= 0) {
+            throw ValidationException::withMessages(['collateral' => ['Pending collateral release amount is zero.']]);
+        }
+
+        $chainTx = $this->gateway->getTransactionDetails($txHash);
+        if ($chainTx === null) {
+            throw ValidationException::withMessages(['tx_hash' => ['Release transaction not yet found on VeryChain RPC.']]);
+        }
+
+        $requiredChainId = PlatformSettingsCatalog::int('verychain_chain_id', (int) config('venance.verychain.chain_id', 4613));
+        if ($chainTx->chainId !== $requiredChainId || ! $chainTx->receiptSucceeded) {
+            throw ValidationException::withMessages(['tx_hash' => ['Release transaction failed or does not match VeryChain Chain ID 4613.']]);
+        }
+        if (strtolower($chainTx->fromAddress) !== strtolower($vaultAddress)) {
+            throw ValidationException::withMessages(['tx_hash' => ['Release must originate from COLLATERAL_VAULT_ADDRESS.']]);
+        }
+        if (strtolower($chainTx->toAddress ?? '') !== strtolower($position->sender_linked_address)) {
+            throw ValidationException::withMessages(['tx_hash' => ['Release destination does not match borrower linked wallet.']]);
+        }
+        if ($chainTx->value->toWei() !== $expectedWei) {
+            throw ValidationException::withMessages(['tx_hash' => ["Release amount mismatch: expected exact {$expectedWei} wei."]]);
+        }
+        $requiredConfs = max(1, PlatformSettingsCatalog::int('verychain_confirmations_required', (int) config('venance.verychain.confirmations_required', 12)));
+        if ($chainTx->confirmations < $requiredConfs) {
+            throw ValidationException::withMessages(['tx_hash' => ["Transaction needs {$requiredConfs} confirmations (currently {$chainTx->confirmations})."]]);
+        }
+
+        return DB::transaction(function () use ($position, $txHash, $expectedWei, $staff, $reason, $request): CollateralPosition {
+            /** @var CollateralPosition $locked */
+            $locked = CollateralPosition::query()->whereKey($position->id)->lockForUpdate()->firstOrFail();
+            if ($locked->status !== 'payout_pending') {
+                throw ValidationException::withMessages(['collateral' => ['Collateral position is no longer awaiting release.']]);
+            }
+
+            $locked->release_tx_hash = $txHash;
+            $locked->status = 'released';
+            $locked->released_at = now();
+            $locked->save();
+
+            $this->audit->record(
+                actorType: StaffUser::class,
+                actorId: (int) $staff->id,
+                action: 'loan.collateral_released',
+                targetType: CollateralPosition::class,
+                targetId: $locked->id,
+                reason: $reason,
+                beforeState: ['status' => 'payout_pending'],
+                afterState: ['status' => 'released', 'release_tx_hash' => $txHash, 'released_very_wei' => $expectedWei],
+                request: $request,
+            );
+
+            return $locked;
+        });
+    }
+
+    /**
+     * @return array{rate_kobo_per_very: ?int, source: string, trade_count: int, calculated_at: ?string}
+     */
+    public function getValuationSummary(?int $stalePriceTtlMinutes = null): array
     {
+        $ttl = $stalePriceTtlMinutes ?? (int) ($this->config->current()['stale_price_ttl_minutes'] ?? 30);
         $snapshot = $this->marketData->getCachedIndicators('24h');
         $rate = isset($snapshot['median_price_kobo']) && $snapshot['median_price_kobo'] !== null
             ? (int) $snapshot['median_price_kobo']
             : 0;
         $tradeCount = (int) ($snapshot['trade_count'] ?? 0);
-        $calculatedAt = isset($snapshot['calculated_at']) && $snapshot['calculated_at'] !== null
-            ? now()->parse((string) $snapshot['calculated_at'])
+        $calculatedAtIso = isset($snapshot['calculated_at']) && $snapshot['calculated_at'] !== null
+            ? (string) $snapshot['calculated_at']
             : null;
+        $calculatedAt = $calculatedAtIso !== null ? now()->parse($calculatedAtIso) : null;
+        $isFresh = $calculatedAt !== null && $calculatedAt->greaterThanOrEqualTo(now()->subMinutes(max(1, $ttl)));
 
-        $isFresh = $calculatedAt !== null && $calculatedAt->greaterThanOrEqualTo(now()->subMinutes(max(1, $stalePriceTtlMinutes)));
+        if ($rate > 0 && $tradeCount >= 3 && $isFresh) {
+            return [
+                'rate_kobo_per_very' => $rate,
+                'source' => 'market_24h',
+                'trade_count' => $tradeCount,
+                'calculated_at' => $calculatedAtIso,
+            ];
+        }
 
-        if ($rate <= 0 || $tradeCount < 3 || ! $isFresh) {
+        $fallbackRate = (int) ($this->config->current()['fallback_rate_kobo_per_very'] ?? 0);
+        if ($fallbackRate > 0) {
+            return [
+                'rate_kobo_per_very' => $fallbackRate,
+                'source' => 'admin_fallback',
+                'trade_count' => $tradeCount,
+                'calculated_at' => $calculatedAtIso,
+            ];
+        }
+
+        return [
+            'rate_kobo_per_very' => null,
+            'source' => 'unavailable',
+            'trade_count' => $tradeCount,
+            'calculated_at' => $calculatedAtIso,
+        ];
+    }
+
+    private function resolveFreshMarketRateOrFail(int $stalePriceTtlMinutes): int
+    {
+        $summary = $this->getValuationSummary($stalePriceTtlMinutes);
+        if ($summary['rate_kobo_per_very'] === null || $summary['rate_kobo_per_very'] <= 0) {
             throw ValidationException::withMessages([
-                'valuation' => ['Collateral market price feed is thin or stale; new collateral borrowing is paused until healthy price discovery resumes.'],
+                'valuation' => ['Collateral market price feed is thin or stale and no admin fallback rate is configured.'],
             ]);
         }
 
-        return $rate;
+        return (int) $summary['rate_kobo_per_very'];
     }
 
     private function assertSufficientLendingCapital(int $requiredKobo): void
@@ -1075,10 +1255,10 @@ class CollateralLoanService
         if (StoreOrder::query()->where('deposit_tx_hash', $txHash)->exists()) {
             return true;
         }
-        if (LendingPosition::query()->where('deposit_tx_hash', $txHash)->when($currentTable === 'lending_position', fn ($q) => $q->where('id', '!=', $currentId))->exists()) {
+        if (LendingPosition::query()->where(fn ($q) => $q->where('deposit_tx_hash', $txHash)->orWhere('withdrawal_tx_hash', $txHash))->when($currentTable === 'lending_position', fn ($q) => $q->where('id', '!=', $currentId))->exists()) {
             return true;
         }
-        if (CollateralPosition::query()->where('deposit_tx_hash', $txHash)->when($currentTable === 'collateral_position', fn ($q) => $q->where('id', '!=', $currentId))->exists()) {
+        if (CollateralPosition::query()->where(fn ($q) => $q->where('deposit_tx_hash', $txHash)->orWhere('release_tx_hash', $txHash))->when($currentTable === 'collateral_position', fn ($q) => $q->where('id', '!=', $currentId))->exists()) {
             return true;
         }
 
