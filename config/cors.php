@@ -6,7 +6,7 @@ $origins = array_values(array_filter(array_map(
 )));
 
 $originPatterns = filter_var(env('CORS_ALLOW_PAGES_PREVIEW_PATTERNS', true), FILTER_VALIDATE_BOOL)
-    ? ['#^https://([a-z0-9-]+\.)?pages\.dev$#i']
+    ? ['#^https://([a-z0-9-]+\.)+pages\.dev$#i']
     : [];
 
 return [
