@@ -21,6 +21,7 @@ use App\Domains\Ledger\Enums\EntryDirection;
 use App\Domains\Ledger\Models\LedgerAccount;
 use App\Domains\Ledger\Services\LedgerService;
 use App\Domains\MarketData\Services\MarketDataService;
+use App\Domains\MarketData\Services\PriceOracleService;
 use App\Domains\P2PMarketplace\Models\P2POrder;
 use App\Domains\PaymentVerification\Contracts\PaymentGatewayInterface;
 use App\Domains\PaymentVerification\Models\UserPayoutAccount;
@@ -44,6 +45,7 @@ class CollateralLoanService
         private readonly LedgerService $ledger,
         private readonly AdminAuditService $audit,
         private readonly PaymentGatewayInterface $paymentGateway,
+        private readonly PriceOracleService $oracle,
     ) {
     }
 
@@ -1190,6 +1192,16 @@ class CollateralLoanService
             return [
                 'rate_kobo_per_very' => $fallbackRate,
                 'source' => 'admin_fallback',
+                'trade_count' => $tradeCount,
+                'calculated_at' => $calculatedAtIso,
+            ];
+        }
+
+        $globalRef = $this->oracle->getGlobalReference(false);
+        if ((int) ($globalRef['reference_kobo_per_very'] ?? 0) > 0) {
+            return [
+                'rate_kobo_per_very' => (int) $globalRef['reference_kobo_per_very'],
+                'source' => 'global_oracle',
                 'trade_count' => $tradeCount,
                 'calculated_at' => $calculatedAtIso,
             ];

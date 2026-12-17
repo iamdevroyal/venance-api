@@ -100,5 +100,14 @@ return [
         'fallback_rate_kobo_per_very' => (int) env('LOANS_FALLBACK_RATE_KOBO_PER_VERY', 0),
     ],
 
+    'oracle' => [
+        'very_reference_usd_micros' => (int) env('VERY_REFERENCE_USD_MICROS', 3500),
+        'veryscan_price_sync_enabled' => filter_var(env('VERYSCAN_PRICE_SYNC_ENABLED', true), FILTER_VALIDATE_BOOL),
+        'p2p_price_band_mode' => strtolower((string) env('P2P_PRICE_BAND_MODE', 'collar')),
+        'p2p_price_collar_bps' => (int) env('P2P_PRICE_COLLAR_BPS', 3500),
+        'manual_usd_ngn_kobo' => (int) env('ORACLE_MANUAL_USD_NGN_KOBO', 0),
+        'last_usd_ngn_kobo' => (int) env('ORACLE_LAST_USD_NGN_KOBO', 136925),
+    ],
+
     'emergency_pause' => filter_var(env('VENANCE_EMERGENCY_PAUSE', false), FILTER_VALIDATE_BOOL),
 ];

@@ -25,6 +25,7 @@ class MarketDataService
 
     public function __construct(
         private readonly AdminAuditService $audit,
+        private readonly PriceOracleService $oracle,
     ) {
     }
 
@@ -36,8 +37,9 @@ class MarketDataService
     public function getCachedIndicators(string $window = '24h'): array
     {
         $normalizedWindow = $window === '7d' ? '7d' : '24h';
+        $globalRef = $this->oracle->getGlobalReference(true);
 
-        return Cache::remember("market:indicators:{$normalizedWindow}", self::CACHE_TTL_SECONDS, function () use ($normalizedWindow): array {
+        $snapshotData = Cache::remember("market:indicators:{$normalizedWindow}", self::CACHE_TTL_SECONDS, function () use ($normalizedWindow): array {
             $latest = MarketPriceSnapshot::query()
                 ->where('window_label', $normalizedWindow)
                 ->orderByDesc('calculated_at')
@@ -50,10 +52,13 @@ class MarketDataService
 
             return $this->formatSnapshot($this->calculateSnapshot($normalizedWindow));
         });
+
+        return array_merge($snapshotData, ['global_reference' => $globalRef]);
     }
 
     public function invalidateAndRefresh(): void
     {
+        $this->oracle->refreshOracleFeeds();
         Cache::forget('market:indicators:24h');
         Cache::forget('market:indicators:7d');
         $this->calculateSnapshot('24h');
@@ -345,17 +350,28 @@ class MarketDataService
      */
     private function excludeOutliers(Collection $observations): Collection
     {
-        if ($observations->count() < 5) {
-            return $observations;
-        }
-
-        $prices = $observations->pluck('price_kobo_per_very')->map(static fn ($v): int => (int) $v)->sort()->values();
-        $median = $this->computeMedian($prices);
-        if ($median <= 0) {
+        if ($observations->isEmpty()) {
             return $observations;
         }
 
         $maxDeviationBps = $this->getMaxDeviationBps();
+        $median = 0;
+
+        if ($observations->count() >= 5) {
+            $prices = $observations->pluck('price_kobo_per_very')->map(static fn ($v): int => (int) $v)->sort()->values();
+            $median = $this->computeMedian($prices);
+        } else {
+            $globalRef = $this->oracle->getGlobalReference(false);
+            if (($globalRef['band_mode'] ?? 'collar') === 'off') {
+                return $observations;
+            }
+            $median = (int) ($globalRef['reference_kobo_per_very'] ?? 0);
+            $maxDeviationBps = max($maxDeviationBps, (int) ($globalRef['collar_bps'] ?? 3500));
+        }
+
+        if ($median <= 0) {
+            return $observations;
+        }
 
         return $observations->filter(function (array $obs) use ($median, $maxDeviationBps): bool {
             $price = (int) $obs['price_kobo_per_very'];

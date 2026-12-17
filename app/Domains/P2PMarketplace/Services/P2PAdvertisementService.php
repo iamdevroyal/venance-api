@@ -7,6 +7,7 @@ namespace App\Domains\P2PMarketplace\Services;
 use App\Domains\AdminAudit\Services\PlatformSettingsCatalog;
 use App\Domains\BlockchainGateway\Contracts\BlockchainGatewayInterface;
 use App\Domains\Ledger\ValueObjects\WeiAmount;
+use App\Domains\MarketData\Services\PriceOracleService;
 use App\Domains\P2PMarketplace\Enums\AdSide;
 use App\Domains\P2PMarketplace\Models\P2PAdvertisement;
 use App\Domains\P2PMarketplace\Models\P2POrder;
@@ -19,6 +20,7 @@ class P2PAdvertisementService
 {
     public function __construct(
         private readonly BlockchainGatewayInterface $gateway,
+        private readonly PriceOracleService $oracle,
     ) {
     }
 
@@ -39,6 +41,24 @@ class P2PAdvertisementService
 
         if ($priceKoboPerVery <= 0) {
             throw ValidationException::withMessages(['price_kobo_per_very' => ['Price must be positive.']]);
+        }
+
+        $globalRef = $this->oracle->getGlobalReference(false);
+        if ($globalRef['band_mode'] === 'fixed_peg' && $priceKoboPerVery !== (int) $globalRef['reference_kobo_per_very']) {
+            throw ValidationException::withMessages([
+                'price_kobo_per_very' => ["Fixed price peg is active ({$globalRef['reference_kobo_per_very']} kobo per VERY)."],
+            ]);
+        }
+        if ($globalRef['band_mode'] === 'collar' && $globalRef['min_allowed_kobo'] !== null && $globalRef['max_allowed_kobo'] !== null) {
+            $minKobo = (int) $globalRef['min_allowed_kobo'];
+            $maxKobo = (int) $globalRef['max_allowed_kobo'];
+            if ($priceKoboPerVery < $minKobo || $priceKoboPerVery > $maxKobo) {
+                $minNgn = number_format($minKobo / 100, 2);
+                $maxNgn = number_format($maxKobo / 100, 2);
+                throw ValidationException::withMessages([
+                    'price_kobo_per_very' => ["Price must be within the global P2P price collar (NGN {$minNgn} - NGN {$maxNgn} per VERY)."],
+                ]);
+            }
         }
         if ($min->lt($platformMin)) {
             throw ValidationException::withMessages(['min_order_wei' => ['Minimum order is below platform minimum.']]);

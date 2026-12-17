@@ -25,6 +25,14 @@ class VeryScanClient implements ExplorerClientInterface
         return $response;
     }
 
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function getNetworkStats(): ?array
+    {
+        return $this->get('/api/v2/stats');
+    }
+
     public function getAddressTransactions(string $address, ?array $cursor = null): array
     {
         $query = $cursor ?? [];
